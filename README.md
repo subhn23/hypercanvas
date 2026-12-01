@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="./assets/logo.svg" alt="Hypercanvas Logo" width="96" height="96" />
+</p>
+
 # Hypercanvas
 
 **Code-first static, vector, and print design studio for AI agents and humans.**

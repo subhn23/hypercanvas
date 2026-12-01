@@ -1,0 +1,25 @@
+<svg width="128" height="128" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="hc-bg" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#1E3A5F"/>
+    </linearGradient>
+    <linearGradient id="hc-accent" x1="24" y1="24" x2="104" y2="104" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#0A7690"/>
+    </linearGradient>
+  </defs>
+  <!-- Rounded app icon base -->
+  <rect width="128" height="128" rx="28" fill="url(#hc-bg)"/>
+  <!-- Outer artboard frame -->
+  <rect x="24" y="24" width="80" height="80" rx="14" stroke="url(#hc-accent)" stroke-width="5"/>
+  <!-- Corner anchor nodes -->
+  <rect x="19" y="19" width="10" height="10" rx="2.5" fill="#7EE8FA"/>
+  <rect x="99" y="19" width="10" height="10" rx="2.5" fill="#7EE8FA"/>
+  <rect x="19" y="99" width="10" height="10" rx="2.5" fill="#7EE8FA"/>
+  <rect x="99" y="99" width="10" height="10" rx="2.5" fill="#7EE8FA"/>
+  <!-- Inner layered canvas + vector nib -->
+  <rect x="38" y="42" width="34" height="44" rx="6" fill="rgba(126, 232, 250, 0.2)" stroke="#7EE8FA" stroke-width="3"/>
+  <path d="M62 38L90 66L76 88L54 66L62 38Z" fill="url(#hc-accent)" stroke="#FFFFFF" stroke-width="3" stroke-linejoin="round"/>
+  <circle cx="72" cy="62" r="4" fill="#FFFFFF"/>
+</svg>
