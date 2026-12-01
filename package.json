@@ -1,0 +1,27 @@
+{
+  "name": "hypercanvas",
+  "version": "0.1.0",
+  "description": "Code-first static, vector, and print design studio for AI agents and humans.",
+  "type": "module",
+  "bin": {
+    "hypercanvas": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "start": "node dist/cli.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0",
+    "chokidar": "^4.0.3",
+    "commander": "^13.1.0",
+    "playwright": "^1.51.1",
+    "ws": "^8.18.1",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "@types/ws": "^8.5.14",
+    "typescript": "^5.8.2"
+  }
+}
