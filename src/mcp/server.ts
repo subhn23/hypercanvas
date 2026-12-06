@@ -2,6 +2,7 @@ import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { addGoogleFont } from "../core/fonts.js";
 import { checkProject, resolveProjectDir } from "../core/project.js";
 import { renderProject } from "../core/renderer.js";
 
@@ -105,6 +106,34 @@ export async function startMcpServer(defaultProjectDir?: string): Promise<void> 
           },
         ],
       };
+    }
+  );
+
+  server.tool(
+    "add_font",
+    "Download a Google Font (e.g. Mukta for Hindi/Devanagari) into the project's assets/fonts, write a local fonts.css and link it in the entry HTML",
+    {
+      projectDir: z.string().optional().describe("Path to the Hypercanvas project directory"),
+      family: z.string().min(1).describe('Google Fonts family name, e.g. "Mukta" or "Noto Sans Devanagari"'),
+      weights: z
+        .array(z.number().int().min(1).max(1000))
+        .optional()
+        .describe("Font weights to download (default [400, 700])"),
+      italic: z.boolean().optional().describe("Also download italic styles"),
+    },
+    async ({ projectDir, family, weights, italic }) => {
+      const dir = resolveProjectDir(projectDir ?? defaultProjectDir);
+      try {
+        const result = await addGoogleFont({ projectDir: dir, family, weights, italic });
+        return {
+          content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+        };
+      } catch (err) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }],
+        };
+      }
     }
   );
 
