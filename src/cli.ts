@@ -2,9 +2,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Command } from "commander";
+import { compressImages } from "./core/compress.js";
 import { addGoogleFont } from "./core/fonts.js";
+import { listPresets } from "./core/presets.js";
 import { runPreflight } from "./core/preflight.js";
-import { checkProject, resolveProjectDir } from "./core/project.js";
+import { checkProject, loadProjectConfig, resolveProjectDir } from "./core/project.js";
+import { type OutputFormat } from "./core/presets.js";
 import { renderProject } from "./core/renderer.js";
 import { startMcpServer } from "./mcp/server.js";
 import { startPreviewServer } from "./studio/server.js";
@@ -163,23 +166,113 @@ program
 program
   .command("render [dir]")
   .description("Render artboard(s) to PNG, JPEG, WebP, or PDF")
-  .requiredOption("-o, --out <path>", "Output file path")
+  .requiredOption("-o, --out <path>", "Output file path (a directory with --all)")
   .option("--at <artboard>", "Specific artboard ID")
-  .option("--scale <number>", "Device scale factor", "1")
+  .option("--all", "Render every artboard into the --out directory as <project>-<id>.<ext>")
+  .option("--format <format>", "png | jpeg | webp | pdf (default: from file extension or preset)")
+  .option("--preset <name>", "Named preset (see `hypercanvas presets`)")
+  .option("--scale <number>", "Device scale factor (overrides the preset)")
+  .option("--quality <1-100>", "JPEG/WebP quality")
+  .option("--transparent", "Transparent background (PNG, WebP, PDF)")
   .action(async (dir, opts) => {
     const targetDir = resolveProjectDir(dir);
-    const scale = Number(opts.scale);
-    if (!Number.isFinite(scale) || scale <= 0) {
-      console.error(`Invalid --scale value: ${opts.scale}`);
+    const fail = (msg: string): never => {
+      console.error(msg);
+      process.exit(1);
+    };
+    const scale = opts.scale === undefined ? undefined : Number(opts.scale);
+    if (scale !== undefined && (!Number.isFinite(scale) || scale <= 0)) {
+      fail(`Invalid --scale value: ${opts.scale}`);
+    }
+    const quality = opts.quality === undefined ? undefined : Number(opts.quality);
+    if (quality !== undefined && (!Number.isInteger(quality) || quality < 1 || quality > 100)) {
+      fail(`Invalid --quality value: ${opts.quality} (use an integer from 1 to 100)`);
+    }
+    let format: OutputFormat | undefined;
+    if (opts.format !== undefined) {
+      const f = String(opts.format).toLowerCase() === "jpg" ? "jpeg" : String(opts.format).toLowerCase();
+      if (!["png", "jpeg", "webp", "pdf"].includes(f)) {
+        fail(`Invalid --format value: ${opts.format} (use png, jpeg, webp or pdf)`);
+      }
+      format = f as OutputFormat;
+    }
+    try {
+      const files = await renderProject({
+        projectDir: targetDir,
+        outPath: path.resolve(targetDir, opts.out),
+        artboardId: opts.at,
+        all: Boolean(opts.all),
+        format,
+        preset: opts.preset,
+        scale,
+        quality,
+        transparent: opts.transparent ? true : undefined,
+        onWarning: (m) => console.warn(`Warning: ${m}`),
+      });
+      console.log("Rendered:", files);
+    } catch (err) {
+      fail(err instanceof Error ? err.message : String(err));
+    }
+  });
+
+program
+  .command("presets [dir]")
+  .description("List built-in and project render presets")
+  .action((dir) => {
+    const config = loadProjectConfig(resolveProjectDir(dir));
+    for (const [name, p] of Object.entries(listPresets(config))) {
+      const parts = [
+        p.format,
+        p.width && p.height ? `${p.width}×${p.height}` : p.width ? `${p.width}px wide` : undefined,
+        p.scale ? `${p.scale}x` : undefined,
+        p.quality ? `q${p.quality}` : undefined,
+        p.transparent ? "transparent" : undefined,
+      ].filter(Boolean);
+      console.log(`${name.padEnd(18)} ${p.description ?? parts.join(" ")}`);
+    }
+  });
+
+program
+  .command("compress <path>")
+  .description("Optimize PNG/JPEG/WebP files (in place, only when smaller) and report the savings")
+  .option("-o, --out-dir <dir>", "Write results here instead of replacing files")
+  .option("-q, --quality <1-100>", "JPEG/WebP quality (default JPEG 82, WebP 85)")
+  .option("--lossy", "Lossy PNG (palette quantization) for much smaller files")
+  .option("-r, --recursive", "Include subdirectories")
+  .option("--dry-run", "Show the savings without writing anything")
+  .option("--json", "Print the report as JSON")
+  .action(async (target, opts) => {
+    const quality = opts.quality === undefined ? undefined : Number(opts.quality);
+    try {
+      const report = await compressImages({
+        input: target,
+        outDir: opts.outDir,
+        quality,
+        lossy: Boolean(opts.lossy),
+        recursive: Boolean(opts.recursive),
+        dryRun: Boolean(opts.dryRun),
+      });
+      if (opts.json) {
+        console.log(JSON.stringify(report, null, 2));
+        return;
+      }
+      const kb = (n: number) => `${(n / 1024).toFixed(1)} KB`;
+      const pct = (before: number, after: number) =>
+        before === 0 ? "0%" : `${(((after - before) / before) * 100).toFixed(1)}%`;
+      for (const r of report.results) {
+        const rel = path.relative(process.cwd(), r.file);
+        const name = rel && !rel.startsWith("..") ? rel : r.file;
+        console.log(
+          `${name}  ${kb(r.before)} -> ${kb(r.after)} (${pct(r.before, r.after)})${r.note ? `  [${r.note}]` : ""}`
+        );
+      }
+      console.log(
+        `\n${opts.dryRun ? "Would save" : "Saved"} ${kb(report.totalSaved)} of ${kb(report.totalBefore)} (${pct(report.totalBefore, report.totalAfter)}) across ${report.results.length} file(s)`
+      );
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
       process.exit(1);
     }
-    const files = await renderProject({
-      projectDir: targetDir,
-      outPath: path.resolve(targetDir, opts.out),
-      artboardId: opts.at,
-      scale,
-    });
-    console.log("Rendered:", files);
   });
 
 const fontsCmd = program.command("fonts").description("Manage local project fonts");

@@ -1,15 +1,35 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { chromium, type Locator, type Page } from "playwright";
+import { type BrowserContext, type CDPSession, chromium, type Locator, type Page } from "playwright";
+import { type OutputFormat, resolvePreset } from "./presets.js";
 import { type ArtboardInfo, loadProjectConfig, parseArtboardsFromHtml } from "./project.js";
 
 export interface RenderOptions {
   projectDir: string;
+  /** Output file. With `all`, this is an output directory. */
   outPath: string;
   artboardId?: string;
-  format?: "png" | "jpeg" | "webp" | "pdf";
+  format?: OutputFormat;
+  /** Output scale. Overrides the preset and project default. */
   scale?: number;
+  /** JPEG/WebP quality, 1-100. */
+  quality?: number;
+  /** Transparent background (PNG/WebP/PDF; not supported for JPEG). */
+  transparent?: boolean;
+  /** Named preset (built-in or from hypercanvas.json). */
+  preset?: string;
+  /** Render every artboard into the directory `outPath` as `<project>-<id>.<ext>`. */
+  all?: boolean;
+  onWarning?: (message: string) => void;
+}
+
+const TRANSPARENT_CSS = "html, body { background: transparent !important; }";
+
+interface PageHandle {
+  context: BrowserContext;
+  page: Page;
+  cdp?: CDPSession;
 }
 
 export async function renderProject(opts: RenderOptions): Promise<string[]> {
@@ -19,14 +39,29 @@ export async function renderProject(opts: RenderOptions): Promise<string[]> {
     throw new Error(`Entry file not found: ${entryPath}`);
   }
 
+  const warn = opts.onWarning ?? (() => {});
   const html = fs.readFileSync(entryPath, "utf-8");
   const artboards = parseArtboardsFromHtml(html);
-  const scale = opts.scale ?? config.defaultScale ?? 1;
-  if (!Number.isFinite(scale) || scale <= 0) {
-    throw new Error(`Invalid scale factor: ${scale}`);
+  const preset = opts.preset ? resolvePreset(config, opts.preset) : undefined;
+
+  // Precedence: explicit option > file extension > preset > png
+  const format: OutputFormat =
+    opts.format ?? inferFormat(opts.outPath) ?? preset?.format ?? "png";
+
+  const quality = opts.quality ?? preset?.quality;
+  if (quality !== undefined) {
+    if (!Number.isInteger(quality) || quality < 1 || quality > 100) {
+      throw new Error(`Invalid quality: ${quality} (must be an integer from 1 to 100)`);
+    }
+    if (format === "png" || format === "pdf") {
+      warn(`quality is ignored for ${format} output.`);
+    }
   }
 
-  const format = opts.format ?? inferFormat(opts.outPath);
+  const transparent = opts.transparent ?? preset?.transparent ?? false;
+  if (transparent && format === "jpeg") {
+    throw new Error("JPEG does not support transparency; use PNG, WebP or PDF.");
+  }
 
   const targets = opts.artboardId
     ? artboards.filter((a) => a.id === opts.artboardId)
@@ -40,26 +75,70 @@ export async function renderProject(opts: RenderOptions): Promise<string[]> {
     );
   }
 
+  const scaleFor = (ab: ArtboardInfo): number => {
+    const scale =
+      opts.scale ??
+      (preset?.width ? preset.width / ab.width : undefined) ??
+      preset?.scale ??
+      config.defaultScale ??
+      1;
+    if (!Number.isFinite(scale) || scale <= 0) {
+      throw new Error(`Invalid scale factor: ${scale}`);
+    }
+    return scale;
+  };
+
+  if (preset?.width && preset.height && format !== "pdf") {
+    for (const ab of targets) {
+      const expectedHeight = ab.height * scaleFor(ab);
+      if (Math.abs(expectedHeight - preset.height) > 1) {
+        warn(
+          `Artboard "${ab.id}" (${ab.width}×${ab.height}) does not match the aspect ratio of preset "${opts.preset}" ` +
+            `(${preset.width}×${preset.height}); output will be ${preset.width}×${Math.round(expectedHeight)}.`
+        );
+      }
+    }
+  }
+
   const resolvedOut = path.resolve(opts.outPath);
-  const outDir = path.dirname(resolvedOut);
+  const outDir = opts.all ? resolvedOut : path.dirname(resolvedOut);
   fs.mkdirSync(outDir, { recursive: true });
 
   const browser = await chromium.launch({ headless: true });
   const outputs: string[] = [];
+  const handles = new Map<number, PageHandle>();
 
-  try {
-    const context = await browser.newContext({
-      deviceScaleFactor: scale,
-    });
+  const pageFor = async (scale: number): Promise<PageHandle> => {
+    const key = format === "pdf" ? 1 : scale;
+    const existing = handles.get(key);
+    if (existing) return existing;
+    const context = await browser.newContext({ deviceScaleFactor: key });
     const page = await context.newPage();
     await page.goto(pathToFileURL(entryPath).href, { waitUntil: "networkidle" });
     await page.evaluate(() => document.fonts.ready);
+    if (transparent) await page.addStyleTag({ content: TRANSPARENT_CSS });
+    const handle: PageHandle = { context, page };
+    handles.set(key, handle);
+    return handle;
+  };
 
-    if (format === "pdf") {
-      for (const ab of targets) {
-        const abIndex = artboards.indexOf(ab);
-        const filePath = buildOutputPath(resolvedOut, outDir, ab, targets.length, "pdf");
+  try {
+    for (const ab of targets) {
+      const abIndex = artboards.indexOf(ab);
+      const scale = scaleFor(ab);
+      const handle = await pageFor(scale);
+      const { page } = handle;
+      const filePath = buildOutputPath({
+        resolvedOut,
+        outDir,
+        ab,
+        totalTargets: targets.length,
+        format,
+        all: opts.all ?? false,
+        projectName: config.name,
+      });
 
+      if (format === "pdf") {
         await isolateArtboardForPdf(page, ab, abIndex);
         await page.pdf({
           path: filePath,
@@ -68,47 +147,36 @@ export async function renderProject(opts: RenderOptions): Promise<string[]> {
           printBackground: true,
           pageRanges: "1",
         });
-        outputs.push(filePath);
-      }
-    } else if (format === "webp") {
-      const cdp = await context.newCDPSession(page);
-      for (const ab of targets) {
-        const abIndex = artboards.indexOf(ab);
+      } else if (format === "webp") {
+        const cdp = handle.cdp ?? (handle.cdp = await handle.context.newCDPSession(page));
         const locator = await locateArtboard(page, ab, abIndex);
         const box = await locator.boundingBox();
         if (!box || box.width <= 0 || box.height <= 0) {
           throw new Error(`Artboard "${ab.id}" has zero bounding box and cannot be rendered.`);
         }
-
-        const filePath = buildOutputPath(resolvedOut, outDir, ab, targets.length, "webp");
+        if (transparent) {
+          await cdp.send("Emulation.setDefaultBackgroundColorOverride", {
+            color: { r: 0, g: 0, b: 0, a: 0 },
+          });
+        }
         const { data } = await cdp.send("Page.captureScreenshot", {
           format: "webp",
-          quality: 92,
+          quality: quality ?? 92,
           fromSurface: true,
           captureBeyondViewport: true,
-          clip: {
-            x: box.x,
-            y: box.y,
-            width: box.width,
-            height: box.height,
-            scale,
-          },
+          clip: { x: box.x, y: box.y, width: box.width, height: box.height, scale },
         });
         fs.writeFileSync(filePath, Buffer.from(data, "base64"));
-        outputs.push(filePath);
-      }
-    } else {
-      for (const ab of targets) {
-        const abIndex = artboards.indexOf(ab);
+      } else {
         const locator = await locateArtboard(page, ab, abIndex);
-        const filePath = buildOutputPath(resolvedOut, outDir, ab, targets.length, format);
-
         await locator.screenshot({
           path: filePath,
           type: format,
+          ...(format === "jpeg" && quality !== undefined ? { quality } : {}),
+          ...(format === "png" && transparent ? { omitBackground: true } : {}),
         });
-        outputs.push(filePath);
       }
+      outputs.push(filePath);
     }
   } finally {
     await browser.close();
@@ -238,24 +306,32 @@ async function isolateArtboardForPdf(
   );
 }
 
-function buildOutputPath(
-  resolvedOut: string,
-  outDir: string,
-  ab: ArtboardInfo,
-  totalTargets: number,
-  format: string
-): string {
-  if (totalTargets === 1) {
-    return resolvedOut;
+function buildOutputPath(o: {
+  resolvedOut: string;
+  outDir: string;
+  ab: ArtboardInfo;
+  totalTargets: number;
+  format: OutputFormat;
+  all: boolean;
+  projectName: string;
+}): string {
+  const ext = o.format === "jpeg" ? "jpg" : o.format;
+  if (o.all) {
+    const safeName = o.projectName.replace(/[^A-Za-z0-9._-]+/g, "-");
+    return path.join(o.outDir, `${safeName}-${o.ab.id}.${ext}`);
   }
-  const baseName = path.basename(resolvedOut, path.extname(resolvedOut));
-  return path.join(outDir, `${baseName}-${ab.id}.${format}`);
+  if (o.totalTargets === 1) {
+    return o.resolvedOut;
+  }
+  const baseName = path.basename(o.resolvedOut, path.extname(o.resolvedOut));
+  return path.join(o.outDir, `${baseName}-${o.ab.id}.${ext}`);
 }
 
-function inferFormat(outPath: string): "png" | "jpeg" | "webp" | "pdf" {
+function inferFormat(outPath: string): OutputFormat | undefined {
   const ext = path.extname(outPath).toLowerCase().replace(".", "");
   if (ext === "jpg" || ext === "jpeg") return "jpeg";
   if (ext === "webp") return "webp";
   if (ext === "pdf") return "pdf";
-  return "png";
+  if (ext === "png") return "png";
+  return undefined;
 }

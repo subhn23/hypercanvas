@@ -36,13 +36,13 @@ Goal: `hypercanvas check` catches print/quality problems before render.
 - [x] **1.7 Tests** for every rule above (fixtures with passing + failing projects)
 
 ## Phase 2 — Export presets & image optimization
-- [ ] **2.1 `render --preset <name>`**
-  - [ ] Built-ins: `instagram-post` (1080×1080), `instagram-story` (1080×1920), `a4-print`, `a3-print`, `web-hero`
-  - [ ] User presets in `hypercanvas.json`
-- [ ] **2.2 `hypercanvas compress <file|dir>`** (mozjpeg / oxipng / WebP quality, size report before → after)
-- [ ] **2.3 `render --quality <1-100>`** for JPEG/WebP
-- [ ] **2.4 `render --all`** — every artboard to a folder with consistent naming
-- [ ] **2.5 Transparent background export** (`--transparent` for PNG/WebP)
+- [x] **2.1 `render --preset <name>`** (+ `presets` command, `list_presets` MCP tool)
+  - [x] Built-ins: `instagram-post` (1080×1080), `instagram-story` (1080×1920), `a4-print`, `a3-print`, `web-hero`
+  - [x] User presets in `hypercanvas.json`
+- [x] **2.2 `hypercanvas compress <file|dir>`** (sharp: mozjpeg / lossless PNG / WebP, `--lossy`, `--dry-run`, size report before → after) *(MCP: `compress_images`)*
+- [x] **2.3 `render --quality <1-100>`** for JPEG/WebP
+- [x] **2.4 `render --all`** — every artboard to a folder with consistent naming
+- [x] **2.5 Transparent background export** (`--transparent` for PNG/WebP)
 
 ## Phase 3 — Vector tools (Inkscape-style)
 - [ ] **3.1 Text → outlines** (`opentype.js`) — print-safe logos with no font dependency *(MCP)*

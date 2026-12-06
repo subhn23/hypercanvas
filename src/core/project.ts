@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import type { RenderPreset } from "./presets.js";
 
 export interface ArtboardInfo {
   id: string;
@@ -13,6 +14,8 @@ export interface ProjectConfig {
   entry: string;
   defaultScale?: number;
   preflight?: PreflightConfig;
+  /** Custom render presets, merged over the built-ins. */
+  presets?: Record<string, RenderPreset>;
 }
 
 export interface PreflightConfig {

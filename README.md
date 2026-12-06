@@ -15,8 +15,9 @@ Hypercanvas is a 100% local, offline-capable replacement for Photoshop, Illustra
 - **Plain-Text Source of Truth:** Projects live as `index.html`, `styles.css`, `hypercanvas.json`, and `assets/`.
 - **Multi-Artboard Support:** Define one or many artboards in a single document using `class="artboard"`, `data-artboard="<id>"`, `data-width="<px>"`, `data-height="<px>"`.
 - **High-Res Export:** Render to **PNG**, **JPEG**, **WebP**, or **PDF** (one PDF per artboard) with configurable `--scale` (e.g., `--scale 2` for retina or print).
-- **Mandatory MCP Server (`hypercanvas mcp`):** Stdio MCP server exposing `list_artboards`, `check_project`, `snapshot_artboard`, `render_output`, `add_font`, and `preflight`.
+- **Mandatory MCP Server (`hypercanvas mcp`):** Stdio MCP server exposing `list_artboards`, `check_project`, `snapshot_artboard`, `render_output`, `add_font`, `preflight`, `list_presets`, and `compress_images`.
 - **Local Web Studio UI (`hypercanvas preview`):** Pan/zoom canvas viewer with live WebSocket hot-reload on file save.
+- **Presets & Batch Export:** `render --preset instagram-post`, `--all` for every artboard, `--quality`, `--transparent`, plus `compress` to optimize images.
 - **Local Fonts (`hypercanvas fonts add`):** Bundle any Google Font into the project for offline, repeatable renders — including Hindi/Devanagari fonts like Mukta.
 - **Preflight (`hypercanvas preflight`):** Browser-based quality checks — image resolution/DPI, missing fonts, Devanagari font coverage, text contrast, overflow, clipped text, and safe-area margins.
 - **Project Validation (`hypercanvas check`):** Verifies artboards and catches broken local asset references before rendering.
@@ -71,7 +72,9 @@ hypercanvas render my-post -o out.pdf
 | `hypercanvas check [dir]` | Validate artboards and local asset references |
 | `hypercanvas preflight [dir]` | Quality checks in a real browser (`--scale <n>`, `--json`, `--strict`). Exits 1 on errors (or any issue with `--strict`) |
 | `hypercanvas snapshot [dir]` | Render PNG snapshot(s) to `.hypercanvas/snapshot.png` |
-| `hypercanvas render [dir] -o <out>` | Render artboard(s) to PNG, JPEG, WebP, or PDF (`--at <id>`, `--scale <n>`) |
+| `hypercanvas render [dir] -o <out>` | Render artboard(s) to PNG, JPEG, WebP, or PDF (`--at <id>`, `--all`, `--format`, `--preset <name>`, `--scale <n>`, `--quality <1-100>`, `--transparent`) |
+| `hypercanvas presets [dir]` | List built-in and project render presets |
+| `hypercanvas compress <path>` | Optimize PNG/JPEG/WebP (`--quality`, `--lossy`, `--recursive`, `--out-dir`, `--dry-run`, `--json`) |
 | `hypercanvas fonts add <family> [dir]` | Download a Google Font into `assets/fonts/`, write `fonts.css`, and link it in the entry HTML (`--weights 400,700`, `--italic`) |
 | `hypercanvas preview [dir]` | Start local Web Studio UI (`--port 4400`) with live reload |
 | `hypercanvas mcp [dir]` | Start mandatory stdio MCP server for AI agents |
@@ -97,7 +100,9 @@ Add `hypercanvas` to your agent's MCP configuration (e.g., `~/.gemini/config/mcp
 - `list_artboards` — List all artboards and their dimensions
 - `check_project` — Validate project for missing assets or errors
 - `snapshot_artboard` — Render a PNG snapshot for visual inspection
-- `render_output` — Render final PNG, JPEG, WebP, or PDF
+- `render_output` — Render final PNG, JPEG, WebP, or PDF (presets, quality, transparency, `all`)
+- `list_presets` — List render presets
+- `compress_images` — Optimize PNG/JPEG/WebP and report savings
 - `preflight` — Run browser-based quality checks and return a JSON report
 - `add_font` — Download a Google Font into the project (`family`, `weights`, `italic`)
 
@@ -118,6 +123,55 @@ This downloads the font files into `assets/fonts/` (one per weight and subset, e
 ```
 
 Hindi renders correctly in PNG, WebP, and PDF output. Without a bundled font, Devanagari falls back to system fonts, which depends on the machine. Other Devanagari families work the same way, e.g. `"Noto Sans Devanagari"`.
+
+---
+
+## Presets, Batch Export & Compression
+
+### Presets
+A preset sets the target **output pixel size**, format and quality. The scale is derived per artboard, so a 540px-wide artboard rendered with `instagram-post` is automatically scaled 2x to 1080px:
+
+```bash
+hypercanvas presets                                     # list them
+hypercanvas render my-post -o post.png --preset instagram-post
+hypercanvas render my-post -o hero --preset web-hero    # no extension -> the preset's format (WebP)
+```
+
+| Preset | Output |
+| :--- | :--- |
+| `instagram-post` | 1080×1080 PNG |
+| `instagram-story` | 1080×1920 PNG |
+| `a4-print` / `a3-print` | A4 / A3 portrait at 300 DPI (2480×3508 / 3508×4961) PNG |
+| `web-hero` | 1920×1080 WebP, quality 85 |
+
+If an artboard's aspect ratio doesn't match the preset you get a warning with the actual output size. Add your own (or override a built-in) in `hypercanvas.json`:
+
+```json
+{ "presets": { "thumb": { "width": 400, "format": "jpeg", "quality": 70 } } }
+```
+
+Preset fields: `format`, `width`, `height`, `scale`, `quality`, `transparent`, `description`. Precedence: explicit flags (`--scale`, `--format`, `--quality`) > file extension > preset > defaults.
+
+### Render every artboard
+```bash
+hypercanvas render my-post -o exports --all --format jpeg --quality 85
+# exports/my-post-<artboard-id>.jpg for each artboard
+```
+
+### Transparent background
+```bash
+hypercanvas render my-post -o logo.png --transparent    # PNG, WebP and PDF; JPEG is rejected
+```
+The page/body background is made transparent, so rounded corners and shapes keep their alpha.
+
+### Compress images
+```bash
+hypercanvas compress exports --dry-run          # preview the savings
+hypercanvas compress exports -r                 # in place, only when the result is smaller
+hypercanvas compress photo.png --lossy          # palette quantization, much smaller
+hypercanvas compress exports -q 75 -o optimized # JPEG/WebP quality, write elsewhere
+```
+PNG is recompressed **losslessly** (pixel-identical) unless `--lossy`; JPEG uses mozjpeg (default quality 82); WebP defaults to quality 85.
 
 ---
 

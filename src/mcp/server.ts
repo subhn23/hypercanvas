@@ -2,9 +2,11 @@ import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { compressImages } from "../core/compress.js";
 import { addGoogleFont } from "../core/fonts.js";
+import { listPresets } from "../core/presets.js";
 import { runPreflight } from "../core/preflight.js";
-import { checkProject, resolveProjectDir } from "../core/project.js";
+import { checkProject, loadProjectConfig, resolveProjectDir } from "../core/project.js";
 import { renderProject } from "../core/renderer.js";
 
 export async function startMcpServer(defaultProjectDir?: string): Promise<void> {
@@ -84,29 +86,80 @@ export async function startMcpServer(defaultProjectDir?: string): Promise<void> 
 
   server.tool(
     "render_output",
-    "Render a Hypercanvas project to PNG, JPEG, WebP, or PDF",
+    "Render a Hypercanvas project to PNG, JPEG, WebP, or PDF. Supports presets (instagram-post, instagram-story, a4-print, a3-print, web-hero or custom), quality, transparency, and rendering all artboards into a folder",
     {
       projectDir: z.string().optional().describe("Path to the Hypercanvas project directory"),
-      outPath: z.string().describe("Output file path (.png, .jpg, .webp, .pdf)"),
+      outPath: z.string().describe("Output file path (.png, .jpg, .webp, .pdf); a directory when all is true"),
       artboardId: z.string().optional().describe("Optional artboard ID"),
-      scale: z.number().positive().optional().describe("Device scale factor (e.g. 2 or 3 for print/retina)"),
+      all: z.boolean().optional().describe("Render every artboard into the outPath directory as <project>-<id>.<ext>"),
+      format: z.enum(["png", "jpeg", "webp", "pdf"]).optional().describe("Output format (default: from extension or preset)"),
+      preset: z.string().optional().describe("Named render preset"),
+      scale: z.number().positive().optional().describe("Device scale factor (e.g. 2 or 3 for print/retina); overrides the preset"),
+      quality: z.number().int().min(1).max(100).optional().describe("JPEG/WebP quality"),
+      transparent: z.boolean().optional().describe("Transparent background (PNG, WebP, PDF)"),
     },
-    async ({ projectDir, outPath, artboardId, scale }) => {
+    async ({ projectDir, outPath, artboardId, all, format, preset, scale, quality, transparent }) => {
       const dir = resolveProjectDir(projectDir ?? defaultProjectDir);
-      const files = await renderProject({
-        projectDir: dir,
-        outPath,
-        artboardId,
-        scale,
-      });
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify({ rendered: files }, null, 2),
-          },
-        ],
-      };
+      const warnings: string[] = [];
+      try {
+        const files = await renderProject({
+          projectDir: dir,
+          outPath,
+          artboardId,
+          all,
+          format,
+          preset,
+          scale,
+          quality,
+          transparent,
+          onWarning: (m) => warnings.push(m),
+        });
+        return {
+          content: [{ type: "text", text: JSON.stringify({ rendered: files, warnings }, null, 2) }],
+        };
+      } catch (err) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }],
+        };
+      }
+    }
+  );
+
+  server.tool(
+    "list_presets",
+    "List built-in and project-specific render presets",
+    {
+      projectDir: z.string().optional().describe("Path to the Hypercanvas project directory"),
+    },
+    async ({ projectDir }) => {
+      const dir = resolveProjectDir(projectDir ?? defaultProjectDir);
+      const presets = listPresets(loadProjectConfig(dir));
+      return { content: [{ type: "text", text: JSON.stringify(presets, null, 2) }] };
+    }
+  );
+
+  server.tool(
+    "compress_images",
+    "Optimize PNG/JPEG/WebP files (lossless PNG by default, mozjpeg for JPEG) and report the savings",
+    {
+      path: z.string().describe("Image file or directory"),
+      outDir: z.string().optional().describe("Write results here instead of replacing files"),
+      quality: z.number().int().min(1).max(100).optional().describe("JPEG/WebP quality"),
+      lossy: z.boolean().optional().describe("Lossy PNG (palette quantization)"),
+      recursive: z.boolean().optional().describe("Include subdirectories"),
+      dryRun: z.boolean().optional().describe("Report savings without writing"),
+    },
+    async ({ path: target, outDir, quality, lossy, recursive, dryRun }) => {
+      try {
+        const report = await compressImages({ input: target, outDir, quality, lossy, recursive, dryRun });
+        return { content: [{ type: "text", text: JSON.stringify(report, null, 2) }] };
+      } catch (err) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }],
+        };
+      }
     }
   );
 
