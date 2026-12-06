@@ -12,6 +12,16 @@ export interface ProjectConfig {
   version: string;
   entry: string;
   defaultScale?: number;
+  preflight?: PreflightConfig;
+}
+
+export interface PreflightConfig {
+  /** Warn when an image's effective DPI (natural px per 96 CSS px) is below this. Off by default. */
+  minDpi?: number;
+  /** Warn when text is closer than this many px to the artboard edge. Default 16, 0 disables. */
+  safeMargin?: number;
+  /** Minimum contrast ratio for normal text (default 4.5). Large text uses 3. */
+  minContrast?: number;
 }
 
 export interface CheckIssue {

@@ -1,0 +1,98 @@
+# Hypercanvas — Implementation TODO
+
+Feature backlog inspired by Inkscape (vector), GIMP/Photoshop (raster) and Affinity/InDesign (layout & print).
+Order = priority. Items link to [ROADMAP.md](./ROADMAP.md) versions where relevant.
+
+Legend: `[x]` done · `[ ]` todo · *(MCP)* = also expose as an MCP tool · *(v#)* = roadmap version
+
+---
+
+## Already shipped
+- [x] `init`, `check`, `snapshot`, `render`, `preview`, `mcp`
+- [x] Render to PNG / JPEG / WebP / PDF, `--scale`, one PDF per artboard
+- [x] Nested artboard isolation in PDF
+- [x] Stricter `check` (duplicate IDs, bad dimensions, external URLs, CSS `@import`/`url()`)
+- [x] `fonts add <family>` (Google Fonts → local, `--weights`, `--italic`) + `add_font` MCP tool
+- [x] Italic-not-available warning
+- [x] Hindi/Devanagari verified in PDF, PNG, WebP (Mukta, Noto Sans Devanagari)
+
+---
+
+## Phase 1 — Preflight & quality checks (highest value for agents)
+Goal: `hypercanvas check` catches print/quality problems before render.
+
+- [x] **1.1 Image DPI check** — compute effective DPI per `<img>` / CSS background (natural px ÷ rendered size) at the render scale
+  - [x] Warn when the image would be upscaled at the render scale, or is below optional `preflight.minDpi`
+  - [x] Report per-image: path, natural size, rendered size, effective DPI
+  - [x] Config: `hypercanvas.json` → `preflight.minDpi` (also `safeMargin`, `minContrast`)
+- [x] **1.2 Missing/undeclared font check**
+  - [x] Warn when a `font-family` is used but no `@font-face` / system match
+  - [x] Warn when an artboard contains Devanagari text but no Devanagari-capable font is declared
+  - [x] Detect `@font-face` files that don't exist
+- [x] **1.3 Text contrast check** (WCAG ratio, warn < 4.5, large text < 3)
+- [x] **1.4 Overflow check** — elements overflowing their artboard bounds; clipped text
+- [x] **1.5 Safe-area / margin check** — text closer than N px to the artboard edge
+- [x] **1.6 `hypercanvas preflight` command** — runs all checks in a real browser, prints a grouped report (`--json`) *(MCP: `preflight`)*
+- [x] **1.7 Tests** for every rule above (fixtures with passing + failing projects)
+
+## Phase 2 — Export presets & image optimization
+- [ ] **2.1 `render --preset <name>`**
+  - [ ] Built-ins: `instagram-post` (1080×1080), `instagram-story` (1080×1920), `a4-print`, `a3-print`, `web-hero`
+  - [ ] User presets in `hypercanvas.json`
+- [ ] **2.2 `hypercanvas compress <file|dir>`** (mozjpeg / oxipng / WebP quality, size report before → after)
+- [ ] **2.3 `render --quality <1-100>`** for JPEG/WebP
+- [ ] **2.4 `render --all`** — every artboard to a folder with consistent naming
+- [ ] **2.5 Transparent background export** (`--transparent` for PNG/WebP)
+
+## Phase 3 — Vector tools (Inkscape-style)
+- [ ] **3.1 Text → outlines** (`opentype.js`) — print-safe logos with no font dependency *(MCP)*
+- [ ] **3.2 `render -o out.svg`** — export an artboard as standalone SVG
+- [ ] **3.3 `svg-optimize`** (SVGO) *(v4)*
+- [ ] **3.4 Boolean path ops** — `path union|subtract|intersect|exclude a b` (paper.js / pathkit) *(MCP)*
+- [ ] **3.5 Path helpers** — star, polygon, rounded/chamfered rect, arrow, offset path, dashed path generators
+- [ ] **3.6 `trace <bitmap>`** — bitmap → SVG (potrace / vtracer)
+- [ ] **3.7 Align & distribute** — `align --to artboard --center|left|right|top|bottom`
+- [ ] **3.8 Reusable symbols** (`<use>`) + docs/examples for gradients, masks, clip-paths, filters
+
+## Phase 4 — Raster tools (GIMP/Photoshop-style) *(v5)*
+- [ ] **4.1 `crop` / `rotate` / `flip`** (Sharp)
+- [ ] **4.2 `grade`** — exposure, contrast, saturation, sharpen, LUT *(v5)*
+- [ ] **4.3 `cutout`** — local background removal *(v5)*
+- [ ] **4.4 `resize-all`** — one master → 1:1, 4:5, 9:16, 16:9 *(v5)*
+- [ ] **4.5 CSS/SVG filter presets** (duotone, noise, blur, vignette)
+- [ ] **4.6 Upscale** via local ONNX/CoreML model
+- [ ] **4.7 Face-aware crop**
+
+## Phase 5 — Layout & print (Affinity/InDesign-style) *(v2, v4)*
+- [ ] **5.1 Bleed, crop marks, safe-area overlays** in PDF + studio *(v4)*
+- [ ] **5.2 CMYK PDF/X export** (Ghostscript) *(v4)*
+- [ ] **5.3 Color swatches** — load `brand.json`, CMYK/Pantone map, swatch panel
+- [ ] **5.4 Text styles** — named paragraph/character classes + inspector
+- [ ] **5.5 Grids & baseline grid** overlay + off-grid check
+- [ ] **5.6 QR code / barcode component**
+- [ ] **5.7 Multi-page documents** (CSS paged media or Typst) with master pages + page numbers *(v4)*
+- [ ] **5.8 `batch --data <json> --template <dir>`** with one output per row *(v2)*
+- [ ] **5.9 Registry** — `catalog` / `add <block>` for templates and components *(v2)*
+
+## Phase 6 — Studio & workflow
+- [ ] **6.1 Visual diff** — `diff before.png after.png` with pixel-diff overlay *(MCP)*
+- [ ] **6.2 Ruler / grid / guide overlays** in the studio *(v3)*
+- [ ] **6.3 Element inspector** (click → selector + source line) *(v3)*
+- [ ] **6.4 Live edit text/colors, write back to source** *(v3)*
+- [ ] **6.5 Font subsetting** (`fonts subset`) for smaller files
+- [ ] **6.6 `fonts list` / `fonts remove`**
+- [ ] **6.7 MCP additions:** `get_element_styles`, `update_css_variable`, `set_artboard_size` *(v3)*
+
+## Out of scope
+- Freehand brush / pen / pressure tools
+- Pixel-level retouch (healing, clone stamp)
+- On-screen CMYK soft-proofing
+
+---
+
+## Definition of done (every item)
+- [ ] Builds clean (`npm run build`)
+- [ ] Verified with a real render (and a visual check where output is visual)
+- [ ] CLI command documented in README
+- [ ] MCP tool added where marked
+- [ ] Item ticked here

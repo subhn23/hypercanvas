@@ -3,6 +3,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { addGoogleFont } from "../core/fonts.js";
+import { runPreflight } from "../core/preflight.js";
 import { checkProject, resolveProjectDir } from "../core/project.js";
 import { renderProject } from "../core/renderer.js";
 
@@ -106,6 +107,27 @@ export async function startMcpServer(defaultProjectDir?: string): Promise<void> 
           },
         ],
       };
+    }
+  );
+
+  server.tool(
+    "preflight",
+    "Run quality checks in a real browser: image resolution/DPI, missing fonts, Devanagari font coverage, text contrast, overflow, clipped text and safe-area margins",
+    {
+      projectDir: z.string().optional().describe("Path to the Hypercanvas project directory"),
+      scale: z.number().positive().optional().describe("Output scale to check image resolution against"),
+    },
+    async ({ projectDir, scale }) => {
+      const dir = resolveProjectDir(projectDir ?? defaultProjectDir);
+      try {
+        const report = await runPreflight({ projectDir: dir, scale });
+        return { content: [{ type: "text", text: JSON.stringify(report, null, 2) }] };
+      } catch (err) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }],
+        };
+      }
     }
   );
 

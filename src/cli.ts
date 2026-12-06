@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Command } from "commander";
 import { addGoogleFont } from "./core/fonts.js";
+import { runPreflight } from "./core/preflight.js";
 import { checkProject, resolveProjectDir } from "./core/project.js";
 import { renderProject } from "./core/renderer.js";
 import { startMcpServer } from "./mcp/server.js";
@@ -103,6 +104,46 @@ program
   });
 
 program
+  .command("preflight [dir]")
+  .description("Run quality checks in a real browser: image DPI, fonts, Devanagari, contrast, overflow, safe area")
+  .option("--scale <number>", "Output scale to check image resolution against")
+  .option("--json", "Print the full report as JSON")
+  .option("--strict", "Exit with an error on warnings too")
+  .action(async (dir, opts) => {
+    const targetDir = resolveProjectDir(dir);
+    const scale = opts.scale === undefined ? undefined : Number(opts.scale);
+    if (scale !== undefined && (!Number.isFinite(scale) || scale <= 0)) {
+      console.error(`Invalid --scale value: ${opts.scale}`);
+      process.exit(1);
+    }
+    const report = await runPreflight({ projectDir: targetDir, scale });
+    if (opts.json) {
+      console.log(JSON.stringify(report, null, 2));
+    } else {
+      const { errors, warnings } = report.summary;
+      for (const ab of ["(project)", ...report.artboards.map((a) => a.id)]) {
+        const items = report.issues.filter((i) => i.artboard === ab);
+        if (items.length === 0) continue;
+        console.log(`\n${ab}`);
+        for (const i of items) {
+          const tag = i.level === "error" ? "ERROR" : "warn ";
+          console.log(`  ${tag} [${i.rule}] ${i.message}${i.selector ? `\n         at ${i.selector}` : ""}`);
+        }
+      }
+      if (report.images.length > 0) {
+        console.log("\nImages");
+        for (const im of report.images) {
+          console.log(
+            `  ${im.artboard}: ${im.src} ${im.naturalWidth}x${im.naturalHeight}px -> ${im.renderedWidth}x${im.renderedHeight} CSS px (${im.effectiveDpi} DPI)`
+          );
+        }
+      }
+      console.log(`\nPreflight: ${errors} error(s), ${warnings} warning(s)`);
+    }
+    if (!report.ok || (opts.strict && report.issues.length > 0)) process.exit(1);
+  });
+
+program
   .command("snapshot [dir]")
   .description("Render PNG snapshot(s) for visual inspection")
   .option("--at <artboard>", "Specific artboard ID")
@@ -162,6 +203,7 @@ fontsCmd
       });
       console.log(`Added "${result.family}":`);
       for (const f of result.files) console.log(`  ${f}`);
+      for (const w of result.warnings) console.warn(`Warning: ${w}`);
       console.log(`Wrote ${result.cssFile}${result.linkedInEntry ? " (linked in entry HTML)" : ""}`);
       if (!result.linkedInEntry) {
         console.log(`Add <link rel="stylesheet" href="${result.cssFile}"> to your HTML <head>.`);

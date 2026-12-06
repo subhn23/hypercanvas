@@ -15,9 +15,10 @@ Hypercanvas is a 100% local, offline-capable replacement for Photoshop, Illustra
 - **Plain-Text Source of Truth:** Projects live as `index.html`, `styles.css`, `hypercanvas.json`, and `assets/`.
 - **Multi-Artboard Support:** Define one or many artboards in a single document using `class="artboard"`, `data-artboard="<id>"`, `data-width="<px>"`, `data-height="<px>"`.
 - **High-Res Export:** Render to **PNG**, **JPEG**, **WebP**, or **PDF** (one PDF per artboard) with configurable `--scale` (e.g., `--scale 2` for retina or print).
-- **Mandatory MCP Server (`hypercanvas mcp`):** Stdio MCP server exposing `list_artboards`, `check_project`, `snapshot_artboard`, `render_output`, and `add_font`.
+- **Mandatory MCP Server (`hypercanvas mcp`):** Stdio MCP server exposing `list_artboards`, `check_project`, `snapshot_artboard`, `render_output`, `add_font`, and `preflight`.
 - **Local Web Studio UI (`hypercanvas preview`):** Pan/zoom canvas viewer with live WebSocket hot-reload on file save.
 - **Local Fonts (`hypercanvas fonts add`):** Bundle any Google Font into the project for offline, repeatable renders — including Hindi/Devanagari fonts like Mukta.
+- **Preflight (`hypercanvas preflight`):** Browser-based quality checks — image resolution/DPI, missing fonts, Devanagari font coverage, text contrast, overflow, clipped text, and safe-area margins.
 - **Project Validation (`hypercanvas check`):** Verifies artboards and catches broken local asset references before rendering.
 
 ---
@@ -68,6 +69,7 @@ hypercanvas render my-post -o out.pdf
 | :--- | :--- |
 | `hypercanvas init [dir]` | Scaffold a new project (`index.html`, `styles.css`, `hypercanvas.json`, `assets/`) |
 | `hypercanvas check [dir]` | Validate artboards and local asset references |
+| `hypercanvas preflight [dir]` | Quality checks in a real browser (`--scale <n>`, `--json`, `--strict`). Exits 1 on errors (or any issue with `--strict`) |
 | `hypercanvas snapshot [dir]` | Render PNG snapshot(s) to `.hypercanvas/snapshot.png` |
 | `hypercanvas render [dir] -o <out>` | Render artboard(s) to PNG, JPEG, WebP, or PDF (`--at <id>`, `--scale <n>`) |
 | `hypercanvas fonts add <family> [dir]` | Download a Google Font into `assets/fonts/`, write `fonts.css`, and link it in the entry HTML (`--weights 400,700`, `--italic`) |
@@ -96,6 +98,7 @@ Add `hypercanvas` to your agent's MCP configuration (e.g., `~/.gemini/config/mcp
 - `check_project` — Validate project for missing assets or errors
 - `snapshot_artboard` — Render a PNG snapshot for visual inspection
 - `render_output` — Render final PNG, JPEG, WebP, or PDF
+- `preflight` — Run browser-based quality checks and return a JSON report
 - `add_font` — Download a Google Font into the project (`family`, `weights`, `italic`)
 
 ---
@@ -115,6 +118,32 @@ This downloads the font files into `assets/fonts/` (one per weight and subset, e
 ```
 
 Hindi renders correctly in PNG, WebP, and PDF output. Without a bundled font, Devanagari falls back to system fonts, which depends on the machine. Other Devanagari families work the same way, e.g. `"Noto Sans Devanagari"`.
+
+---
+
+## Preflight
+
+`hypercanvas check` is a fast static check (files, IDs, external URLs). `hypercanvas preflight` loads the project in Chromium and checks what will actually be rendered:
+
+| Rule | Level | What it catches |
+| :--- | :--- | :--- |
+| `image-dpi` | warning | Image would be upscaled at the output `--scale`, or is below `preflight.minDpi` |
+| `image-broken` | error | `<img>` or CSS background image that fails to load |
+| `font-load-error` | error | `@font-face` declared but its file failed to load |
+| `font-missing` | warning | `font-family` neither declared nor installed (silent fallback) |
+| `font-devanagari` | warning | Hindi/Devanagari text with no declared font covering it |
+| `contrast` | warning | Text below WCAG contrast (4.5:1, or 3:1 for large text). Gradient/image backgrounds are skipped |
+| `overflow` | warning | Element extends past the artboard and is cropped |
+| `text-clipped` | warning | Content cut off by `overflow: hidden` |
+| `safe-area` | warning | Text closer than `safeMargin` px to the artboard edge |
+
+Optional settings in `hypercanvas.json`:
+
+```json
+{ "preflight": { "minDpi": 150, "safeMargin": 24, "minContrast": 4.5 } }
+```
+
+`safeMargin` defaults to 16 (`0` disables it); `minDpi` is off by default (effective DPI assumes 96 CSS px per inch).
 
 ---
 

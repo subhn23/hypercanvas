@@ -14,6 +14,7 @@ export interface AddFontResult {
   files: string[];
   cssFile: string;
   linkedInEntry: boolean;
+  warnings: string[];
 }
 
 const FONTS_DIR = "assets/fonts";
@@ -132,8 +133,16 @@ export async function addGoogleFont(opts: AddFontOptions): Promise<AddFontResult
   const kept = existing.replace(familyRe, "").trim();
   fs.writeFileSync(cssPath, `${kept ? kept + "\n\n" : ""}${cssBlocks.join("\n\n")}\n`);
 
+  const warnings: string[] = [];
+  if (opts.italic && !faces.some((f) => f.style === "italic")) {
+    warnings.push(
+      `No italic styles exist for "${family}"; italic text will be synthesized (slanted) by the browser.`
+    );
+  }
+
   return {
     family,
+    warnings,
     files,
     cssFile: FONTS_CSS,
     linkedInEntry: linkFontsCss(opts.projectDir),
