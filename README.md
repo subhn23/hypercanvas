@@ -15,12 +15,13 @@ Hypercanvas is a 100% local, offline-capable replacement for Photoshop, Illustra
 - **Plain-Text Source of Truth:** Projects live as `index.html`, `styles.css`, `hypercanvas.json`, and `assets/`.
 - **Multi-Artboard Support:** Define one or many artboards in a single document using `class="artboard"`, `data-artboard="<id>"`, `data-width="<px>"`, `data-height="<px>"`.
 - **High-Res Export:** Render to **PNG**, **JPEG**, **WebP**, or **PDF** (one PDF per artboard) with configurable `--scale` (e.g., `--scale 2` for retina or print).
-- **Mandatory MCP Server (`hypercanvas mcp`):** Stdio MCP server exposing `list_artboards`, `check_project`, `snapshot_artboard`, `render_output`, `add_font`, `preflight`, `list_presets`, `compress_images`, `optimize_svg`, `text_to_outlines`, `path_operation`, `generate_shape`, `trace_image`, `align_elements`, and `distribute_elements`, `crop_image`, `rotate_image`, `flip_image`, `grade_image`, `resize_all`, `cutout_image`, `detect_faces`, `generate_filter`, `upscale_image`, `generate_qr`, `generate_barcode`, `batch_render`, `list_swatches`, `check_swatches`, `sync_swatches`, `sync_text_styles`, `check_text_styles`, `check_grid`, `list_blocks`, `add_block`, `build_document`, and `convert_pdf_cmyk`.
+- **Mandatory MCP Server (`hypercanvas mcp`):** Stdio MCP server exposing `list_artboards`, `check_project`, `snapshot_artboard`, `render_output`, `add_font`, `preflight`, `list_presets`, `compress_images`, `optimize_svg`, `text_to_outlines`, `path_operation`, `generate_shape`, `trace_image`, `align_elements`, and `distribute_elements`, `crop_image`, `rotate_image`, `flip_image`, `grade_image`, `resize_all`, `cutout_image`, `detect_faces`, `generate_filter`, `upscale_image`, `generate_qr`, `generate_barcode`, `batch_render`, `list_swatches`, `check_swatches`, `sync_swatches`, `sync_text_styles`, `check_text_styles`, `check_grid`, `list_blocks`, `add_block`, `build_document`, `convert_pdf_cmyk`, `diff_images`, `list_fonts`, `remove_font`, `subset_fonts`, `get_element_styles`, `update_css_variable`, `set_artboard_size`, `edit_element`, and `locate_element`.
 - **Local Web Studio UI (`hypercanvas preview`):** Pan/zoom canvas viewer with live WebSocket hot-reload on file save.
 - **Presets & Batch Export:** `render --preset instagram-post`, `--all` for every artboard, `--quality`, `--transparent`, plus `compress` to optimize images.
 - **Vector Tools:** text-to-outlines (Hindi-aware), path boolean ops / offset / stroke / dash, shape generators, bitmap tracing, SVG optimize, SVG export, and align/distribute — see [Vector Recipes](./docs/VECTOR-RECIPES.md).
 - **Raster Tools:** crop (rect/aspect/size/face-aware), rotate, flip, color grade (+ `.cube` LUTs), `resize-all` for every social ratio, offline background removal and face detection — see [Raster tools](#raster-tools).
 - **Print & Layout:** bleed + crop marks, CMYK / PDF/X export, brand swatches, text styles, column & baseline grids, QR/barcodes, multi-page documents, data-driven `batch`, and a template/component catalog — see [Print & layout](#print--layout).
+- **Studio & workflow:** visual `diff`, studio rulers/guides/grid/safe-area overlays, element inspector with live write-back to your HTML, font `list`/`remove`/`subset`, and agent tools to read styles and edit the source — see [Studio & workflow](#studio--workflow).
 - **Local Fonts (`hypercanvas fonts add`):** Bundle any Google Font into the project for offline, repeatable renders — including Hindi/Devanagari fonts like Mukta.
 - **Preflight (`hypercanvas preflight`):** Browser-based quality checks — image resolution/DPI, missing fonts, Devanagari font coverage, text contrast, overflow, clipped text, and safe-area margins.
 - **Project Validation (`hypercanvas check`):** Verifies artboards and catches broken local asset references before rendering.
@@ -246,6 +247,35 @@ Notes:
 - `cmyk` without `--profile` uses Ghostscript's generic CMYK profile and prints a reminder: for press-accurate color pass your printer's ICC. The conversion is checked at the operator level (CMYK fills, no RGB left), and PDF/X-1a/3/4 files carry an output intent.
 - `swatches` derives CMYK from the hex when `cmyk` is not set (marked with `*`); that conversion has no color profile, so set real values for print.
 - Not done yet: studio overlays for guides/grids and a studio swatch/style/inspector panel (those belong to the Phase 6 studio work).
+
+---
+
+## Studio & workflow
+
+```bash
+hypercanvas preview my-post        # http://localhost:4400/__studio
+```
+
+Studio toolbar:
+- **Rulers** (px from the page origin). Drag from a ruler to drop a guide; drag it back onto the ruler to delete it; Shift-click a ruler to clear all. Guides persist in the browser.
+- **Grid** draws the project's `grid` (columns, gutters, margins, baseline) on every artboard; **Safe** draws a dashed safe-area inset (set the px next to it).
+- **Inspect**: hover to outline an element, click to select it. The panel shows its selector, size and position inside the artboard, font, and the **source `file:line`**. Edit its text (text-only elements), colour, background and font size, then **Apply to source**: the change is written into your HTML (inline style) and the canvas live-reloads. Only a whitelist of style properties can be written, values are sanitised, and writes are accepted only from the studio page itself (same-origin JSON), not from other sites.
+
+Elements are matched to the source by document order, so elements created by JavaScript can be inspected but not edited (you get a clear message).
+
+```bash
+# Compare renders: percent changed, where, and a red-highlight image (exit 1 above --max-changed)
+hypercanvas diff before.png after.png -o diff.png --side-by-side --max-changed 0.5
+
+# Fonts
+hypercanvas fonts list                       # families, weights, sizes, used/unused
+hypercanvas fonts remove Mukta --weight 700  # rules + files (files shared with other rules are kept)
+hypercanvas fonts subset                     # keep only the characters your project uses; originals go to assets/fonts/original/
+```
+
+`fonts subset` keeps OpenType shaping (Devanagari conjuncts render pixel-identically, verified), adds printable ASCII so small edits don't break (`--no-ascii` to drop), and warns when the page has scripts, since text they create can't be seen (`--text "..."` keeps extra characters).
+
+Agent tools (MCP): `get_element_styles` (computed styles and artboard-relative rect for a selector), `update_css_variable` (changes a declared `--var` everywhere), `set_artboard_size`, `edit_element`, `locate_element`.
 
 ---
 

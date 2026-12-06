@@ -179,7 +179,7 @@ function styleFor(m: Move, force: boolean): Record<string, string> {
 // ---------- inline style editing ----------
 
 /** Split a style attribute into declarations, respecting url(...) and quotes. */
-function splitDeclarations(style: string): [string, string][] {
+export function splitDeclarations(style: string): [string, string][] {
   const decls: [string, string][] = [];
   let depth = 0;
   let quote = "";
@@ -205,7 +205,7 @@ function splitDeclarations(style: string): [string, string][] {
   return decls;
 }
 
-function mergeStyle(existing: string, changes: Record<string, string>): string {
+export function mergeStyle(existing: string, changes: Record<string, string>): string {
   const decls = splitDeclarations(existing);
   for (const [prop, value] of Object.entries(changes)) {
     const at = decls.findIndex(([p]) => p.toLowerCase() === prop);
@@ -215,23 +215,26 @@ function mergeStyle(existing: string, changes: Record<string, string>): string {
   return decls.map(([p, v]) => `${p}:${v}`).join(";");
 }
 
-interface SourceEdit {
+export interface SourceEdit {
   start: number;
   end: number;
   text: string;
 }
 
-type P5Node = {
+export type P5Node = {
   nodeName: string;
   childNodes?: P5Node[];
   attrs?: { name: string; value: string }[];
   sourceCodeLocation?: {
     startTag?: { startOffset: number; endOffset: number };
     attrs?: Record<string, { startOffset: number; endOffset: number }>;
+    endTag?: { startOffset: number; endOffset: number };
+    startLine?: number;
+    startCol?: number;
   } | null;
 };
 
-function collectElements(node: P5Node, out: P5Node[] = []): P5Node[] {
+export function collectElements(node: P5Node, out: P5Node[] = []): P5Node[] {
   for (const child of node.childNodes ?? []) {
     if (!child.nodeName.startsWith("#")) {
       out.push(child);
@@ -272,7 +275,7 @@ function buildEdits(html: string, moves: Move[], force: boolean): { edits: Sourc
   return { edits, changes };
 }
 
-function applyEdits(html: string, edits: SourceEdit[]): string {
+export function applyEdits(html: string, edits: SourceEdit[]): string {
   let out = html;
   for (const e of [...edits].sort((a, b) => b.start - a.start)) {
     out = out.slice(0, e.start) + e.text + out.slice(e.end);

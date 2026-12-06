@@ -18,6 +18,8 @@ import { checkGrid, configuredGrid, type GridConfig } from "./core/grid.js";
 import { addBlock, listBlocks } from "./core/registry.js";
 import { buildDocument, type NumberPosition } from "./core/document.js";
 import { convertToCmyk, inspectPdfColor, type PdfxLevel } from "./core/cmyk.js";
+import { diffImages } from "./core/diff.js";
+import { listFonts, removeFont, subsetFonts } from "./core/fontmgmt.js";
 import { compressImages } from "./core/compress.js";
 import { measurePath, pathToSvg, runPathOperation, type PathOperation } from "./core/pathops.js";
 import { SHAPE_TYPES, generateShape, type ShapeType } from "./core/shapes.js";
@@ -1069,6 +1071,72 @@ program
       if (r.bundledProfile) console.error("note: used Ghostscript's generic CMYK profile. For press-accurate color pass --profile with your printer's ICC (e.g. FOGRA39).");
       const c = inspectPdfColor(r.output);
       if (c.deviceRgb) console.error("warning: the output still references RGB color spaces.");
+    } catch (err) { fail(err); }
+  });
+
+program
+  .command("diff <before> <after>")
+  .description("Compare two images: percent changed, where, and a red-highlight diff image. Exit 1 when over --max-changed")
+  .option("-o, --out <file.png>", "Write the diff image")
+  .option("--side-by-side", "Diff image shows before | diff | after")
+  .option("--threshold <0-255>", "Per-channel tolerance (default 8)")
+  .option("--max-changed <percent>", "Allowed percent of changed pixels (default 0)")
+  .option("--json")
+  .action(async (before, after, o) => {
+    try {
+      const r = await diffImages({ before, after, output: o.out, sideBySide: o.sideBySide, threshold: num(o.threshold), maxChangedPercent: num(o.maxChanged) });
+      if (o.json) console.log(JSON.stringify(r, null, 2));
+      else if (r.sizeMismatch) console.log(`Size differs: ${r.sizeMismatch.before.join("×")} vs ${r.sizeMismatch.after.join("×")}`);
+      else if (r.identical) console.log("Identical");
+      else console.log(`${r.changedPercent}% changed (${r.changedPixels} px), RMSE ${r.rmse}, max delta ${r.maxDelta}${r.bounds ? `, within ${r.bounds.width}×${r.bounds.height} at ${r.bounds.x},${r.bounds.y}` : ""}${r.output ? `\n${r.output}` : ""}`);
+      if (!r.ok) process.exit(1);
+    } catch (err) { fail(err); }
+  });
+
+fontsCmd
+  .command("list [dir]")
+  .description("List the @font-face rules in the project: family, weight, style, size, and whether the family is used")
+  .option("--json")
+  .action((dir, o) => {
+    try {
+      const fonts = listFonts(resolveProjectDir(dir));
+      if (o.json) return console.log(JSON.stringify(fonts, null, 2));
+      if (fonts.length === 0) return console.log("No @font-face rules found.");
+      for (const f of fonts) {
+        console.log(`${f.family.padEnd(22)} ${String(f.weight).padEnd(5)} ${f.style.padEnd(7)} ${f.exists ? `${((f.bytes ?? 0) / 1024).toFixed(1)} KB`.padEnd(10) : "MISSING".padEnd(10)} ${f.used ? "used  " : "unused"}  ${f.file ?? f.url}`);
+      }
+    } catch (err) { fail(err); }
+  });
+fontsCmd
+  .command("remove <family> [dir]")
+  .description("Remove a family's @font-face rules and its files (optionally one weight/style)")
+  .option("--weight <n>")
+  .option("--style <normal|italic>")
+  .option("--keep-files", "Leave the font files on disk")
+  .action((family, dir, o) => {
+    try {
+      const r = removeFont(resolveProjectDir(dir), family, { weight: o.weight, style: o.style, keepFiles: o.keepFiles });
+      console.log(`Removed ${r.removedFaces} @font-face rule(s), deleted ${r.deletedFiles.length} file(s)`);
+      for (const w of r.warnings) console.error(`warning: ${w}`);
+    } catch (err) { fail(err); }
+  });
+fontsCmd
+  .command("subset [dir]")
+  .description("Shrink font files to the characters your project uses (keeps Indic shaping); originals go to assets/fonts/original/")
+  .option("--family <name>")
+  .option("--text <chars>", "Extra characters to keep (e.g. text added by scripts)")
+  .option("--no-ascii", "Do not keep printable ASCII")
+  .option("--no-backup", "Do not keep the originals")
+  .option("--dry-run")
+  .option("--json")
+  .action(async (dir, o) => {
+    try {
+      const r = await subsetFonts({ projectDir: resolveProjectDir(dir), family: o.family, extraText: o.text, keepAscii: o.ascii, backup: o.backup, dryRun: o.dryRun });
+      if (o.json) return console.log(JSON.stringify(r, null, 2));
+      const kb = (n: number) => `${(n / 1024).toFixed(1)} KB`;
+      for (const x of r.results) console.log(`${x.file}  ${kb(x.before)} -> ${kb(x.after)}${x.skipped ? `  [${x.skipped}]` : ""}`);
+      console.log(`\n${o.dryRun ? "Would save" : "Saved"} ${kb(r.totalBefore - r.totalAfter)} of ${kb(r.totalBefore)} keeping ${r.chars} characters`);
+      for (const w of r.warnings) console.error(`warning: ${w}`);
     } catch (err) { fail(err); }
   });
 

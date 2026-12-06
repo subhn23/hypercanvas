@@ -19,6 +19,9 @@ import { checkGrid, configuredGrid } from "../core/grid.js";
 import { addBlock, listBlocks } from "../core/registry.js";
 import { buildDocument } from "../core/document.js";
 import { convertToCmyk, inspectPdfColor } from "../core/cmyk.js";
+import { diffImages } from "../core/diff.js";
+import { listFonts, removeFont, subsetFonts } from "../core/fontmgmt.js";
+import { editElement, getElementStyles, locateElement, setArtboardSize, updateCssVariable } from "../core/edit.js";
 import { compressImages } from "../core/compress.js";
 import { measurePath, runPathOperation } from "../core/pathops.js";
 import { SHAPE_TYPES, generateShape } from "../core/shapes.js";
@@ -613,6 +616,68 @@ export async function startMcpServer(defaultProjectDir?: string): Promise<void> 
       title: z.string().optional(), condition: z.string().optional(),
     },
     (a) => wrap(async () => { const r = convertToCmyk(a); return { ...r, color: inspectPdfColor(r.output) }; })()
+  );
+
+  server.tool(
+    "diff_images",
+    "Compare two images (e.g. before/after a change): percent changed, bounding box, a coarse 8x8 map of where, and an optional red-highlight diff image",
+    {
+      before: z.string(), after: z.string(), output: z.string().optional(), threshold: z.number().optional(),
+      maxChangedPercent: z.number().optional(), sideBySide: z.boolean().optional(),
+    },
+    (a) => wrap(() => diffImages(a))()
+  );
+
+  server.tool("list_fonts", "List @font-face rules in the project with sizes and whether each family is used", { projectDir: z.string().optional() },
+    ({ projectDir }) => wrap(async () => listFonts(resolveProjectDir(projectDir ?? defaultProjectDir)))());
+
+  server.tool(
+    "remove_font", "Remove a font family (or one weight/style) from the project: its @font-face rules and files",
+    { family: z.string(), projectDir: z.string().optional(), weight: z.string().optional(), style: z.string().optional(), keepFiles: z.boolean().optional() },
+    ({ family, projectDir, ...o }) => wrap(async () => removeFont(resolveProjectDir(projectDir ?? defaultProjectDir), family, o))()
+  );
+
+  server.tool(
+    "subset_fonts", "Shrink font files to the characters the project uses (keeps OpenType shaping, incl. Devanagari); originals are backed up",
+    { projectDir: z.string().optional(), family: z.string().optional(), extraText: z.string().optional(), keepAscii: z.boolean().optional(), backup: z.boolean().optional(), dryRun: z.boolean().optional() },
+    ({ projectDir, ...o }) => wrap(() => subsetFonts({ projectDir: resolveProjectDir(projectDir ?? defaultProjectDir), ...o }))()
+  );
+
+  server.tool(
+    "get_element_styles",
+    "Computed styles, size and position (also relative to its artboard) of the first element matching a CSS selector, measured in a real browser",
+    { selector: z.string(), projectDir: z.string().optional(), props: z.array(z.string()).optional() },
+    ({ selector, projectDir, props }) => wrap(() => getElementStyles(resolveProjectDir(projectDir ?? defaultProjectDir), selector, props))()
+  );
+
+  server.tool(
+    "update_css_variable",
+    "Set a CSS custom property (e.g. --color-navy) everywhere it is declared in the project CSS; errors if it is not declared",
+    { name: z.string(), value: z.string(), projectDir: z.string().optional() },
+    ({ name, value, projectDir }) => wrap(async () => updateCssVariable(resolveProjectDir(projectDir ?? defaultProjectDir), name, value))()
+  );
+
+  server.tool(
+    "set_artboard_size",
+    "Resize an artboard in the HTML source (data-width/data-height and inline width/height)",
+    { artboardId: z.string(), width: z.number().int(), height: z.number().int(), projectDir: z.string().optional() },
+    ({ artboardId, width, height, projectDir }) => wrap(async () => setArtboardSize(resolveProjectDir(projectDir ?? defaultProjectDir), artboardId, width, height))()
+  );
+
+  server.tool(
+    "edit_element",
+    "Edit one element in the HTML source by its document-order index (as shown by the studio inspector): replace its text and/or set inline style properties",
+    {
+      docIndex: z.number().int().min(0), tag: z.string().optional(), text: z.string().optional(),
+      style: z.record(z.string()).optional().describe("e.g. {\"color\": \"#c62828\", \"font-size\": \"48px\"}; empty string removes"),
+      projectDir: z.string().optional(),
+    },
+    ({ projectDir, ...req }) => wrap(async () => editElement(resolveProjectDir(projectDir ?? defaultProjectDir), req))()
+  );
+
+  server.tool(
+    "locate_element", "Source file and line of an element given its document-order index", { docIndex: z.number().int().min(0), tag: z.string().optional(), projectDir: z.string().optional() },
+    ({ projectDir, ...ref }) => wrap(async () => locateElement(resolveProjectDir(projectDir ?? defaultProjectDir), ref))()
   );
 
   server.tool(

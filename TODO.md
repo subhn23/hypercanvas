@@ -75,13 +75,13 @@ Goal: `hypercanvas check` catches print/quality problems before render.
 - [x] **5.9 Registry** — `catalog` / `add <block>` (2 templates, 3 components) *(MCP: `list_blocks`, `add_block`)*
 
 ## Phase 6 — Studio & workflow
-- [ ] **6.1 Visual diff** — `diff before.png after.png` with pixel-diff overlay *(MCP)*
-- [ ] **6.2 Ruler / grid / guide overlays** in the studio *(v3)*
-- [ ] **6.3 Element inspector** (click → selector + source line) *(v3)*
-- [ ] **6.4 Live edit text/colors, write back to source** *(v3)*
-- [ ] **6.5 Font subsetting** (`fonts subset`) for smaller files
-- [ ] **6.6 `fonts list` / `fonts remove`**
-- [ ] **6.7 MCP additions:** `get_element_styles`, `update_css_variable`, `set_artboard_size` *(v3)*
+- [x] **6.1 Visual diff** — `diff before.png after.png` (threshold, bounds, 8×8 region map, red overlay, side-by-side) *(MCP: `diff_images`)*
+- [x] **6.2 Ruler / grid / guide overlays** in the studio (rulers, draggable guides, project grid, safe area)
+- [x] **6.3 Element inspector** (hover/click → selector, size, source `file:line`)
+- [x] **6.4 Live edit text/colors, write back to source** (inspector panel → `/__api/edit`, same-origin only, whitelisted properties)
+- [x] **6.5 Font subsetting** (`fonts subset`, HarfBuzz; shaping preserved) *(MCP: `subset_fonts`)*
+- [x] **6.6 `fonts list` / `fonts remove`** *(MCP: `list_fonts`, `remove_font`)*
+- [x] **6.7 MCP additions:** `get_element_styles`, `update_css_variable`, `set_artboard_size` (+ `edit_element`, `locate_element`)
 
 ## Out of scope
 - Freehand brush / pen / pressure tools

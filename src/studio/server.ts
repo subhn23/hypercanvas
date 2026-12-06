@@ -3,7 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import chokidar from "chokidar";
 import { WebSocketServer } from "ws";
-import { loadProjectConfig } from "../core/project.js";
+import { editElement, locateElement } from "../core/edit.js";
+import { configuredGrid, gridOverlayCss } from "../core/grid.js";
+import { loadProjectConfig, parseArtboardsFromHtml } from "../core/project.js";
+import { STUDIO_TOOLS_SCRIPT } from "./tools-script.js";
 
 const MIME_TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -32,12 +35,99 @@ function escapeHtml(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
-export function startPreviewServer(projectDir: string, port = 4400): void {
+export interface StudioHandle {
+  port: number;
+  /** Resolves once the server is listening (and `port` is final). */
+  ready: Promise<void>;
+  close: () => Promise<void>;
+}
+
+function readJsonBody(req: http.IncomingMessage, limit = 64 * 1024): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => {
+      size += c.length;
+      if (size > limit) { reject(new Error("Request too large")); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on("end", () => {
+      try { resolve(JSON.parse(Buffer.concat(chunks).toString("utf-8") || "{}")); } catch { reject(new Error("Invalid JSON")); }
+    });
+    req.on("error", reject);
+  });
+}
+
+/** Writes are only accepted from the studio page itself: a same-origin JSON POST. Other sites cannot forge that. */
+function sameOriginWrite(req: http.IncomingMessage): boolean {
+  const origin = req.headers.origin;
+  const host = req.headers.host;
+  if (!origin || !host) return false;
+  try { if (new URL(origin).host !== host) return false; } catch { return false; }
+  return (req.headers["content-type"] ?? "").startsWith("application/json");
+}
+
+export function startPreviewServer(projectDir: string, port = 4400, opts: { exitOnClose?: boolean; quiet?: boolean } = {}): StudioHandle {
+  const exitOnClose = opts.exitOnClose ?? true;
   const resolvedRoot = path.resolve(projectDir);
   const config = loadProjectConfig(resolvedRoot);
 
+  const json = (res: http.ServerResponse, status: number, body: unknown) => {
+    res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
+    res.end(JSON.stringify(body));
+  };
+
   const server = http.createServer((req, res) => {
     const rawUrl = (req.url ?? "/").split("?")[0];
+
+    if (rawUrl === "/__api/project" && req.method === "GET") {
+      try {
+        const cfg = loadProjectConfig(resolvedRoot);
+        const html = fs.readFileSync(path.join(resolvedRoot, cfg.entry), "utf-8");
+        const grid = configuredGrid(resolvedRoot);
+        json(res, 200, {
+          name: cfg.name,
+          entry: cfg.entry,
+          grid: grid ?? null,
+          artboards: parseArtboardsFromHtml(html).map((a) => ({ ...a, gridCss: grid ? gridOverlayCss(a.width, grid) : null })),
+        });
+      } catch (err) {
+        json(res, 500, { error: err instanceof Error ? err.message : String(err) });
+      }
+      return;
+    }
+    if (rawUrl === "/__api/locate" && req.method === "GET") {
+      const q = new URL(req.url ?? "", "http://x").searchParams;
+      try {
+        json(res, 200, locateElement(resolvedRoot, { docIndex: Number(q.get("i")), tag: q.get("tag") ?? undefined }));
+      } catch (err) {
+        json(res, 200, { error: err instanceof Error ? err.message : String(err) });
+      }
+      return;
+    }
+    if (rawUrl === "/__api/edit") {
+      if (req.method !== "POST") { res.writeHead(405); res.end(); return; }
+      if (!sameOriginWrite(req)) { json(res, 403, { error: "Forbidden: edits must come from the studio page." }); return; }
+      readJsonBody(req).then(
+        (body) => {
+          try {
+            const b = body as { docIndex?: unknown; tag?: unknown; text?: unknown; style?: unknown };
+            if (!Number.isInteger(b.docIndex)) throw new Error("docIndex must be an integer.");
+            json(res, 200, editElement(resolvedRoot, {
+              docIndex: b.docIndex as number,
+              tag: typeof b.tag === "string" ? b.tag : undefined,
+              text: typeof b.text === "string" ? b.text : undefined,
+              style: b.style && typeof b.style === "object" ? (b.style as Record<string, string>) : undefined,
+            }));
+          } catch (err) {
+            json(res, 400, { error: err instanceof Error ? err.message : String(err) });
+          }
+        },
+        (err: Error) => json(res, 400, { error: err.message })
+      );
+      return;
+    }
+
     let reqUrl: string;
     try {
       reqUrl = decodeURIComponent(rawUrl);
@@ -94,18 +184,31 @@ export function startPreviewServer(projectDir: string, port = 4400): void {
     process.exit(1);
   });
 
-  const shutdown = () => {
-    void watcher.close();
+  const close = async (): Promise<void> => {
+    await watcher.close();
+    for (const c of wss.clients) c.terminate();
     wss.close();
-    server.close(() => process.exit(0));
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   };
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
+  let markReady!: () => void;
+  const ready = new Promise<void>((resolve) => { markReady = resolve; });
+  const handle: StudioHandle = { port, ready, close };
+  if (exitOnClose) {
+    const shutdown = () => { void close().then(() => process.exit(0)); };
+    process.on("SIGINT", shutdown);
+    process.on("SIGTERM", shutdown);
+  }
 
   server.listen(port, () => {
-    console.log(`Hypercanvas Studio running at http://localhost:${port}/__studio`);
-    console.log(`Raw composition at       http://localhost:${port}/`);
+    const actual = (server.address() as { port: number }).port;
+    handle.port = actual;
+    markReady();
+    if (!opts.quiet) {
+      console.log(`Hypercanvas Studio running at http://localhost:${actual}/__studio`);
+      console.log(`Raw composition at       http://localhost:${actual}/`);
+    }
   });
+  return handle;
 }
 
 function getStudioHtml(projectName: string): string {
@@ -182,6 +285,33 @@ function getStudioHtml(projectName: string): string {
       pointer-events: none;
     }
     main.interact iframe { pointer-events: auto; }
+    button.on { background: #0a7690; border-color: #0a7690; }
+    #overlay { position: absolute; left: 0; top: 0; pointer-events: none; }
+    #overlay .ab-grid { position: absolute; pointer-events: none; background-repeat: no-repeat; }
+    #overlay .ab-safe { position: absolute; border: 1px dashed #ff00aa; pointer-events: none; box-sizing: border-box; }
+    #overlay .guide { position: absolute; background: #00d4ff; pointer-events: none; }
+    #overlay .guide.h { height: 0; border-top: 1px solid #00d4ff; background: none; }
+    #overlay .guide.v { width: 0; border-left: 1px solid #00d4ff; background: none; }
+    #hoverBox, #selBox { position: absolute; pointer-events: none; box-sizing: border-box; display: none; }
+    #hoverBox { border: 1px solid #00d4ff; background: rgba(0, 212, 255, 0.08); }
+    #selBox { border: 2px solid #ff3d81; }
+    #rulerH, #rulerV { position: absolute; background: #1a1d24; z-index: 5; display: none; cursor: crosshair; }
+    #rulerH { left: 20px; top: 0; right: 0; height: 20px; border-bottom: 1px solid #2b303b; }
+    #rulerV { left: 0; top: 20px; bottom: 0; width: 20px; border-right: 1px solid #2b303b; }
+    #rulerCorner { position: absolute; left: 0; top: 0; width: 20px; height: 20px; background: #1a1d24; z-index: 6; display: none; border-right: 1px solid #2b303b; border-bottom: 1px solid #2b303b; }
+    main.rulers #rulerH, main.rulers #rulerV, main.rulers #rulerCorner { display: block; }
+    #panel { position: absolute; right: 0; top: 0; bottom: 0; width: 280px; background: #1a1d24; border-left: 1px solid #2b303b; padding: 12px; font-size: 12px; overflow: auto; z-index: 8; display: none; user-select: text; cursor: default; }
+    main.inspecting #panel { display: block; }
+    #panel h3 { font-size: 12px; margin-bottom: 8px; color: #9aa3b2; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; }
+    #panel .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 0; }
+    #panel .row label { color: #9aa3b2; }
+    #panel input[type=text], #panel textarea { width: 150px; background: #121418; color: #e6e8ec; border: 1px solid #363d4d; border-radius: 4px; padding: 4px 6px; font-size: 12px; }
+    #panel textarea { height: 56px; resize: vertical; }
+    #panel input[type=color] { width: 36px; height: 24px; border: 1px solid #363d4d; background: none; padding: 0; }
+    #panel .kv { color: #cbd2de; word-break: break-all; margin: 3px 0; }
+    #panel .err { color: #ff6b6b; margin-top: 8px; }
+    #panel .ok { color: #22c55e; margin-top: 8px; }
+    #panel .src { color: #0a7690; }
   </style>
 </head>
 <body>
@@ -201,12 +331,22 @@ function getStudioHtml(projectName: string): string {
       <button onclick="setZoomCentered(1)">100%</button>
       <button onclick="fitToView()">Fit</button>
       <button onclick="reloadFrame()">Reload</button>
+      <span style="width:8px"></span>
+      <button id="btnRulers" onclick="toggle('rulers')">Rulers</button>
+      <button id="btnGrid" onclick="toggle('grid')">Grid</button>
+      <button id="btnSafe" onclick="toggle('safe')">Safe</button>
+      <input id="safeInput" type="number" min="1" value="24" style="width:52px;background:#121418;color:#e6e8ec;border:1px solid #363d4d;border-radius:4px;padding:4px" title="Safe margin in px" />
+      <button id="btnInspect" onclick="toggle('inspect')">Inspect</button>
     </div>
   </header>
   <main id="viewport" title="Drag to pan · Scroll to zoom">
+    <canvas id="rulerH"></canvas><canvas id="rulerV"></canvas><div id="rulerCorner"></div>
     <div id="stage">
       <iframe id="canvas" src="/"></iframe>
+      <div id="overlay"></div>
+      <div id="hoverBox"></div><div id="selBox"></div>
     </div>
+    <aside id="panel"><h3>Inspector</h3><div id="panelBody">Click an element to inspect it.</div></aside>
   </main>
   <script>
     const viewport = document.getElementById('viewport');
@@ -336,6 +476,7 @@ function getStudioHtml(projectName: string): string {
       if (msg.type === 'reload') reloadFrame();
     };
   </script>
+  <script>${STUDIO_TOOLS_SCRIPT}</script>
 </body>
 </html>`;
 }
