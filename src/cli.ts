@@ -8,6 +8,8 @@ import { gradeImage } from "./core/grade.js";
 import { resizeAll } from "./core/resize.js";
 import { cutoutImage } from "./core/cutout.js";
 import { detectFaces, focusOnFaces } from "./core/faces.js";
+import { FILTER_TYPES, formatSnippet, generateFilter, type FilterType } from "./core/filters.js";
+import { upscaleImage } from "./core/upscale.js";
 import { compressImages } from "./core/compress.js";
 import { measurePath, pathToSvg, runPathOperation, type PathOperation } from "./core/pathops.js";
 import { SHAPE_TYPES, generateShape, type ShapeType } from "./core/shapes.js";
@@ -789,6 +791,37 @@ program
   .action(async (image) => {
     try {
       console.log(JSON.stringify(await detectFaces(image, (m) => console.error(m)), null, 2));
+    } catch (err) { fail(err); }
+  });
+
+program
+  .command("filter <type>")
+  .description(`Print a CSS/SVG filter snippet to paste into your project (${FILTER_TYPES.join(", ")})`)
+  .option("--id <id>", "Class/SVG id (default hc-<type>)")
+  .option("--shadow <color>", "duotone shadow color")
+  .option("--highlight <color>", "duotone highlight color")
+  .option("--amount <n>", "strength / radius")
+  .option("--size <n>", "noise grain size")
+  .option("--seed <n>", "noise seed")
+  .option("--json", "Print as JSON")
+  .action((type, o) => {
+    try {
+      const snip = generateFilter(type as FilterType, { id: o.id, shadow: o.shadow, highlight: o.highlight, amount: num(o.amount), size: num(o.size), seed: num(o.seed) });
+      console.log(o.json ? JSON.stringify(snip, null, 2) : formatSnippet(snip));
+    } catch (err) { fail(err); }
+  });
+
+program
+  .command("upscale <image>")
+  .description("Upscale with a local AI model (Swin2SR x2, offline after a one-time 54 MB download)")
+  .option("--scale <n>", "2 (default), 4, or any 1-8", "2")
+  .option("--no-model", "Plain Lanczos resize, no download")
+  .option("-o, --out <file>", "Output file")
+  .option("-q, --quality <1-100>")
+  .action(async (image, o) => {
+    try {
+      const r = await upscaleImage(image, { scale: Number(o.scale), model: o.model, onStatus: (m) => console.error(m) }, o.out, { quality: num(o.quality) });
+      console.log(`${r.output}  ${r.sourceWidth}×${r.sourceHeight} -> ${r.width}×${r.height}  (${r.method})`);
     } catch (err) { fail(err); }
   });
 

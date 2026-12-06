@@ -9,6 +9,8 @@ import { gradeImage } from "../core/grade.js";
 import { resizeAll } from "../core/resize.js";
 import { cutoutImage } from "../core/cutout.js";
 import { detectFaces, focusOnFaces } from "../core/faces.js";
+import { FILTER_TYPES, generateFilter } from "../core/filters.js";
+import { upscaleImage } from "../core/upscale.js";
 import { compressImages } from "../core/compress.js";
 import { measurePath, runPathOperation } from "../core/pathops.js";
 import { SHAPE_TYPES, generateShape } from "../core/shapes.js";
@@ -448,6 +450,23 @@ export async function startMcpServer(defaultProjectDir?: string): Promise<void> 
     "detect_faces", "Detect faces (macOS Vision, offline); boxes are fractions of the image",
     { image: z.string() },
     ({ image }) => wrap(() => detectFaces(image))()
+  );
+
+  server.tool(
+    "generate_filter",
+    "Generate a CSS/SVG filter snippet (duotone, noise/grain, blur, vignette, sepia, glow) to paste into an artboard",
+    {
+      type: z.enum(FILTER_TYPES), id: z.string().optional(), shadow: z.string().optional(), highlight: z.string().optional(),
+      amount: z.number().optional(), size: z.number().optional(), seed: z.number().int().optional(),
+    },
+    ({ type, ...o }) => wrap(async () => generateFilter(type, o))()
+  );
+
+  server.tool(
+    "upscale_image",
+    "Upscale an image 2x/4x (or 1-8x) with a local AI model; falls back to Lanczos with model:false. Slow on CPU (about 1.4s per 112px tile).",
+    { image: z.string(), output: z.string().optional(), scale: z.number().optional(), model: z.boolean().optional(), quality: z.number().int().optional() },
+    ({ image, output, scale, model, quality }) => wrap(() => upscaleImage(image, { scale, model }, output, { quality }))()
   );
 
   server.tool(

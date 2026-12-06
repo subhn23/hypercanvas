@@ -59,8 +59,8 @@ Goal: `hypercanvas check` catches print/quality problems before render.
 - [x] **4.2 `grade`** — exposure (linear light), contrast, saturation, temperature, tint, sharpen, `.cube` LUT, presets *(MCP)*
 - [x] **4.3 `cutout`** — local background removal via hyperframes CLI *(MCP)*
 - [x] **4.4 `resize-all`** — one master → 1:1, 4:5, 9:16, 16:9, 6 strategies *(MCP)*
-- [ ] **4.5 CSS/SVG filter presets** (duotone, noise, blur, vignette)
-- [ ] **4.6 Upscale** via local ONNX/CoreML model
+- [x] **4.5 CSS/SVG filter presets** (`filter`: duotone, noise, blur, vignette, sepia, glow; verified in Chromium) *(MCP: `generate_filter`)*
+- [x] **4.6 Upscale** (`upscale`: Swin2SR x2 via onnxruntime-node, tiled, 2x/4x/any; CPU beat CoreML) *(MCP: `upscale_image`)*
 - [x] **4.7 Face-aware crop** (Apple Vision, offline; `--focus faces`, `faces`) *(MCP)*
 
 ## Phase 5 — Layout & print (Affinity/InDesign-style) *(v2, v4)*

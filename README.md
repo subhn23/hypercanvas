@@ -15,7 +15,7 @@ Hypercanvas is a 100% local, offline-capable replacement for Photoshop, Illustra
 - **Plain-Text Source of Truth:** Projects live as `index.html`, `styles.css`, `hypercanvas.json`, and `assets/`.
 - **Multi-Artboard Support:** Define one or many artboards in a single document using `class="artboard"`, `data-artboard="<id>"`, `data-width="<px>"`, `data-height="<px>"`.
 - **High-Res Export:** Render to **PNG**, **JPEG**, **WebP**, or **PDF** (one PDF per artboard) with configurable `--scale` (e.g., `--scale 2` for retina or print).
-- **Mandatory MCP Server (`hypercanvas mcp`):** Stdio MCP server exposing `list_artboards`, `check_project`, `snapshot_artboard`, `render_output`, `add_font`, `preflight`, `list_presets`, `compress_images`, `optimize_svg`, `text_to_outlines`, `path_operation`, `generate_shape`, `trace_image`, `align_elements`, and `distribute_elements`, `crop_image`, `rotate_image`, `flip_image`, `grade_image`, `resize_all`, `cutout_image`, and `detect_faces`.
+- **Mandatory MCP Server (`hypercanvas mcp`):** Stdio MCP server exposing `list_artboards`, `check_project`, `snapshot_artboard`, `render_output`, `add_font`, `preflight`, `list_presets`, `compress_images`, `optimize_svg`, `text_to_outlines`, `path_operation`, `generate_shape`, `trace_image`, `align_elements`, and `distribute_elements`, `crop_image`, `rotate_image`, `flip_image`, `grade_image`, `resize_all`, `cutout_image`, `detect_faces`, `generate_filter`, and `upscale_image`.
 - **Local Web Studio UI (`hypercanvas preview`):** Pan/zoom canvas viewer with live WebSocket hot-reload on file save.
 - **Presets & Batch Export:** `render --preset instagram-post`, `--all` for every artboard, `--quality`, `--transparent`, plus `compress` to optimize images.
 - **Vector Tools:** text-to-outlines (Hindi-aware), path boolean ops / offset / stroke / dash, shape generators, bitmap tracing, SVG optimize, SVG export, and align/distribute — see [Vector Recipes](./docs/VECTOR-RECIPES.md).
@@ -187,7 +187,16 @@ hypercanvas grade photo.jpg --lut film.cube --lut-strength 0.7
 hypercanvas resize-all hero.jpg --focus faces -d out      # 1:1, 4:5, 9:16, 16:9
 hypercanvas cutout portrait.jpg -o portrait-cutout.png    # offline background removal (needs the hyperframes CLI)
 hypercanvas faces photo.jpg                               # face boxes as fractions of the image
+hypercanvas upscale small.jpg --scale 4 -o big.jpg        # local AI upscaling (Swin2SR x2, Apache-2.0)
+hypercanvas upscale small.jpg --no-model                  # plain Lanczos, no download
+
+# CSS/SVG filter snippets to paste into an artboard (duotone, noise, blur, vignette, sepia, glow)
+hypercanvas filter duotone --shadow "#254065" --highlight "#f4f7fb"
+hypercanvas filter noise --amount 0.3 --seed 7            # deterministic film grain
+hypercanvas filter vignette --amount 0.6
 ```
+
+`upscale` downloads a 54 MB model once to `~/.cache/hypercanvas/models` (checksum-verified), then runs fully offline on the CPU (about 1.4 s per 112 px tile, so a 640×640 result takes ~30 s; CoreML was measured 4× slower). In a test it landed at RMSE 3.3 against the original vs 7.8 for Lanczos. Filter snippets use unique ids (`--id`), because SVG ids are global to the page.
 
 `resize-all` strategies: `attention` (default), `entropy`, `center`, `focus`, `blur` (whole photo on a blurred copy) and `contain`. It warns when a ratio forces an upscale. Face detection compiles a tiny Swift helper on first use (macOS only).
 
