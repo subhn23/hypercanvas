@@ -120,17 +120,22 @@ program
 
 program
   .command("render [dir]")
-  .description("Render artboard(s) to PNG, JPEG, or PDF")
+  .description("Render artboard(s) to PNG, JPEG, WebP, or PDF")
   .requiredOption("-o, --out <path>", "Output file path")
   .option("--at <artboard>", "Specific artboard ID")
   .option("--scale <number>", "Device scale factor", "1")
   .action(async (dir, opts) => {
     const targetDir = resolveProjectDir(dir);
+    const scale = Number(opts.scale);
+    if (!Number.isFinite(scale) || scale <= 0) {
+      console.error(`Invalid --scale value: ${opts.scale}`);
+      process.exit(1);
+    }
     const files = await renderProject({
       projectDir: targetDir,
       outPath: path.resolve(targetDir, opts.out),
       artboardId: opts.at,
-      scale: Number(opts.scale),
+      scale,
     });
     console.log("Rendered:", files);
   });

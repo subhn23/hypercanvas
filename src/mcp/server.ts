@@ -82,12 +82,12 @@ export async function startMcpServer(defaultProjectDir?: string): Promise<void> 
 
   server.tool(
     "render_output",
-    "Render a Hypercanvas project to PNG, JPEG, or PDF",
+    "Render a Hypercanvas project to PNG, JPEG, WebP, or PDF",
     {
       projectDir: z.string().optional().describe("Path to the Hypercanvas project directory"),
-      outPath: z.string().describe("Output file path (.png, .jpg, .pdf)"),
+      outPath: z.string().describe("Output file path (.png, .jpg, .webp, .pdf)"),
       artboardId: z.string().optional().describe("Optional artboard ID"),
-      scale: z.number().optional().describe("Device scale factor (e.g. 2 or 3 for print/retina)"),
+      scale: z.number().positive().optional().describe("Device scale factor (e.g. 2 or 3 for print/retina)"),
     },
     async ({ projectDir, outPath, artboardId, scale }) => {
       const dir = resolveProjectDir(projectDir ?? defaultProjectDir);

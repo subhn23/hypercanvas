@@ -38,25 +38,114 @@ export function loadProjectConfig(projectDir: string): ProjectConfig {
 
 export function parseArtboardsFromHtml(html: string): ArtboardInfo[] {
   const artboards: ArtboardInfo[] = [];
-  const regex = /<[^>]*class=["'][^"']*\bartboard\b[^"']*["'][^>]*>/gi;
+  const regex =
+    /<[a-z0-9-]+\b[^>]*\bclass\s*=\s*(?:"[^"]*\bartboard\b[^"]*"|'[^']*\bartboard\b[^']*')[^>]*>/gi;
   let match: RegExpExecArray | null;
 
   let index = 1;
   while ((match = regex.exec(html)) !== null) {
     const tag = match[0];
-    const idMatch = tag.match(/data-artboard=["']([^"']+)["']/i) ?? tag.match(/id=["']([^"']+)["']/i);
-    const widthMatch = tag.match(/data-width=["'](\d+)["']/i);
-    const heightMatch = tag.match(/data-height=["'](\d+)["']/i);
+    const idMatch =
+      tag.match(/\bdata-artboard\s*=\s*["']([^"']+)["']/i) ??
+      tag.match(/\bid\s*=\s*["']([^"']+)["']/i);
+    const widthMatch = tag.match(/\bdata-width\s*=\s*["']([^"']+)["']/i);
+    const heightMatch = tag.match(/\bdata-height\s*=\s*["']([^"']+)["']/i);
+
+    const width = widthMatch ? Number(widthMatch[1]) : 1080;
+    const height = heightMatch ? Number(heightMatch[1]) : 1080;
 
     artboards.push({
       id: idMatch ? idMatch[1] : `artboard-${index}`,
-      width: widthMatch ? Number(widthMatch[1]) : 1080,
-      height: heightMatch ? Number(heightMatch[1]) : 1080,
+      width,
+      height,
     });
     index++;
   }
 
   return artboards;
+}
+
+function isIgnoredRef(ref: string): boolean {
+  const trimmed = ref.trim();
+  return (
+    trimmed === "" ||
+    trimmed.startsWith("#") ||
+    /^(?:data|blob|mailto|tel|javascript):/i.test(trimmed)
+  );
+}
+
+function isExternalUrl(ref: string): boolean {
+  return /^(?:https?:)?\/\//i.test(ref.trim());
+}
+
+function stripQueryAndHash(ref: string): string {
+  return ref.trim().split(/[?#]/)[0];
+}
+
+function checkCssContent(
+  css: string,
+  baseDir: string,
+  sourceLabel: string,
+  issues: CheckIssue[],
+  visitedCss: Set<string>
+): void {
+  // Check @import "..." or @import url(...)
+  const importRegex =
+    /@import\s+(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]+))\s*\)|"([^"]*)"|'([^']*)')/gi;
+  let impMatch: RegExpExecArray | null;
+  while ((impMatch = importRegex.exec(css)) !== null) {
+    const ref = impMatch[1] ?? impMatch[2] ?? impMatch[3] ?? impMatch[4] ?? impMatch[5] ?? "";
+    if (isIgnoredRef(ref)) continue;
+    if (isExternalUrl(ref)) {
+      issues.push({
+        level: "error",
+        message: `External CSS @import is not allowed (must be local) in ${sourceLabel}: ${ref}`,
+      });
+      continue;
+    }
+    const cleanRef = stripQueryAndHash(ref);
+    if (!cleanRef) continue;
+    const resolved = path.resolve(baseDir, cleanRef);
+    if (!fs.existsSync(resolved)) {
+      issues.push({
+        level: "error",
+        message: `Broken local CSS @import in ${sourceLabel}: ${ref}`,
+      });
+    } else if (!visitedCss.has(resolved) && fs.statSync(resolved).isFile()) {
+      visitedCss.add(resolved);
+      checkCssContent(
+        fs.readFileSync(resolved, "utf-8"),
+        path.dirname(resolved),
+        cleanRef,
+        issues,
+        visitedCss
+      );
+    }
+  }
+
+  // Check url(...) references
+  const urlRegex = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]+))\s*\)/gi;
+  let urlMatch: RegExpExecArray | null;
+  while ((urlMatch = urlRegex.exec(css)) !== null) {
+    const ref = urlMatch[1] ?? urlMatch[2] ?? urlMatch[3] ?? "";
+    if (isIgnoredRef(ref)) continue;
+    if (isExternalUrl(ref)) {
+      issues.push({
+        level: "error",
+        message: `External CSS asset URL is not allowed (must be local) in ${sourceLabel}: ${ref}`,
+      });
+      continue;
+    }
+    const cleanRef = stripQueryAndHash(ref);
+    if (!cleanRef) continue;
+    const resolved = path.resolve(baseDir, cleanRef);
+    if (!fs.existsSync(resolved)) {
+      issues.push({
+        level: "error",
+        message: `Broken local CSS asset reference in ${sourceLabel}: ${ref}`,
+      });
+    }
+  }
 }
 
 export function checkProject(projectDir: string): {
@@ -78,28 +167,89 @@ export function checkProject(projectDir: string): {
 
   if (artboards.length === 0) {
     issues.push({
-      level: "warning",
-      message: 'No elements with class="artboard" found in index.html.',
+      level: "error",
+      message: `No elements with class="artboard" found in ${config.entry}.`,
     });
   }
 
-  // Check local src/href references
-  const refRegex = /(?:src|href)=["']([^"']+)["']/gi;
-  let refMatch: RegExpExecArray | null;
-  while ((refMatch = refRegex.exec(html)) !== null) {
-    const ref = refMatch[1];
-    if (
-      ref.startsWith("http://") ||
-      ref.startsWith("https://") ||
-      ref.startsWith("data:") ||
-      ref.startsWith("#")
-    ) {
-      continue;
+  const seenIds = new Set<string>();
+  for (const ab of artboards) {
+    if (seenIds.has(ab.id)) {
+      issues.push({
+        level: "error",
+        message: `Duplicate artboard ID "${ab.id}" in ${config.entry}.`,
+      });
     }
-    const resolved = path.resolve(projectDir, ref);
-    if (!fs.existsSync(resolved)) {
-      issues.push({ level: "error", message: `Broken local asset reference: ${ref}` });
+    seenIds.add(ab.id);
+
+    if (!Number.isFinite(ab.width) || ab.width <= 0 || !Number.isFinite(ab.height) || ab.height <= 0) {
+      issues.push({
+        level: "error",
+        message: `Invalid dimensions on artboard "${ab.id}": ${ab.width}x${ab.height}.`,
+      });
     }
+  }
+
+  const visitedCss = new Set<string>();
+
+  // Check HTML tag src/href references
+  const tagRegex = /<([a-z0-9:-]+)\b([^>]*)>/gi;
+  let tagMatch: RegExpExecArray | null;
+  while ((tagMatch = tagRegex.exec(html)) !== null) {
+    const tagName = tagMatch[1].toLowerCase();
+    const attrs = tagMatch[2];
+    const attrRegex = /\b(src|href)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
+    let attrMatch: RegExpExecArray | null;
+
+    while ((attrMatch = attrRegex.exec(attrs)) !== null) {
+      const attrName = attrMatch[1].toLowerCase();
+      const ref = attrMatch[2] ?? attrMatch[3] ?? "";
+      if (isIgnoredRef(ref)) continue;
+
+      if (isExternalUrl(ref)) {
+        // Allow external hyperlinks on <a> tags, reject external assets everywhere else
+        if (!(tagName === "a" && attrName === "href")) {
+          issues.push({
+            level: "error",
+            message: `External network asset URL is not allowed (must be local): ${ref}`,
+          });
+        }
+        continue;
+      }
+
+      const cleanRef = stripQueryAndHash(ref);
+      if (!cleanRef) continue;
+
+      const resolved = path.resolve(projectDir, cleanRef);
+      if (!fs.existsSync(resolved)) {
+        issues.push({ level: "error", message: `Broken local asset reference: ${ref}` });
+        continue;
+      }
+
+      if (
+        tagName === "link" &&
+        attrName === "href" &&
+        cleanRef.toLowerCase().endsWith(".css") &&
+        !visitedCss.has(resolved) &&
+        fs.statSync(resolved).isFile()
+      ) {
+        visitedCss.add(resolved);
+        checkCssContent(
+          fs.readFileSync(resolved, "utf-8"),
+          path.dirname(resolved),
+          cleanRef,
+          issues,
+          visitedCss
+        );
+      }
+    }
+  }
+
+  // Check inline <style> blocks
+  const styleBlockRegex = /<style\b[^>]*>([\s\S]*?)<\/style>/gi;
+  let styleMatch: RegExpExecArray | null;
+  while ((styleMatch = styleBlockRegex.exec(html)) !== null) {
+    checkCssContent(styleMatch[1], projectDir, `${config.entry} <style>`, issues, visitedCss);
   }
 
   const hasErrors = issues.some((i) => i.level === "error");

@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { chromium } from "playwright";
-import { loadProjectConfig, parseArtboardsFromHtml } from "./project.js";
+import { chromium, type Locator, type Page } from "playwright";
+import { type ArtboardInfo, loadProjectConfig, parseArtboardsFromHtml } from "./project.js";
 
 export interface RenderOptions {
   projectDir: string;
@@ -22,6 +22,10 @@ export async function renderProject(opts: RenderOptions): Promise<string[]> {
   const html = fs.readFileSync(entryPath, "utf-8");
   const artboards = parseArtboardsFromHtml(html);
   const scale = opts.scale ?? config.defaultScale ?? 1;
+  if (!Number.isFinite(scale) || scale <= 0) {
+    throw new Error(`Invalid scale factor: ${scale}`);
+  }
+
   const format = opts.format ?? inferFormat(opts.outPath);
 
   const targets = opts.artboardId
@@ -36,7 +40,8 @@ export async function renderProject(opts: RenderOptions): Promise<string[]> {
     );
   }
 
-  const outDir = path.dirname(path.resolve(opts.outPath));
+  const resolvedOut = path.resolve(opts.outPath);
+  const outDir = path.dirname(resolvedOut);
   fs.mkdirSync(outDir, { recursive: true });
 
   const browser = await chromium.launch({ headless: true });
@@ -48,32 +53,59 @@ export async function renderProject(opts: RenderOptions): Promise<string[]> {
     });
     const page = await context.newPage();
     await page.goto(pathToFileURL(entryPath).href, { waitUntil: "networkidle" });
+    await page.evaluate(() => document.fonts.ready);
 
     if (format === "pdf") {
-      const first = targets[0];
-      await page.pdf({
-        path: path.resolve(opts.outPath),
-        width: `${first.width}px`,
-        height: `${first.height}px`,
-        printBackground: true,
-      });
-      outputs.push(path.resolve(opts.outPath));
+      for (const ab of targets) {
+        const abIndex = artboards.indexOf(ab);
+        const filePath = buildOutputPath(resolvedOut, outDir, ab, targets.length, "pdf");
+
+        await isolateArtboardForPdf(page, ab, abIndex);
+        await page.pdf({
+          path: filePath,
+          width: `${ab.width}px`,
+          height: `${ab.height}px`,
+          printBackground: true,
+          pageRanges: "1",
+        });
+        outputs.push(filePath);
+      }
+    } else if (format === "webp") {
+      const cdp = await context.newCDPSession(page);
+      for (const ab of targets) {
+        const abIndex = artboards.indexOf(ab);
+        const locator = await locateArtboard(page, ab, abIndex);
+        const box = await locator.boundingBox();
+        if (!box || box.width <= 0 || box.height <= 0) {
+          throw new Error(`Artboard "${ab.id}" has zero bounding box and cannot be rendered.`);
+        }
+
+        const filePath = buildOutputPath(resolvedOut, outDir, ab, targets.length, "webp");
+        const { data } = await cdp.send("Page.captureScreenshot", {
+          format: "webp",
+          quality: 92,
+          fromSurface: true,
+          captureBeyondViewport: true,
+          clip: {
+            x: box.x,
+            y: box.y,
+            width: box.width,
+            height: box.height,
+            scale,
+          },
+        });
+        fs.writeFileSync(filePath, Buffer.from(data, "base64"));
+        outputs.push(filePath);
+      }
     } else {
       for (const ab of targets) {
-        const locator = page
-          .locator(`[data-artboard="${ab.id}"], #${ab.id}`)
-          .first();
-        const filePath =
-          targets.length === 1
-            ? path.resolve(opts.outPath)
-            : path.join(
-                outDir,
-                `${path.basename(opts.outPath, path.extname(opts.outPath))}-${ab.id}.${format}`
-              );
+        const abIndex = artboards.indexOf(ab);
+        const locator = await locateArtboard(page, ab, abIndex);
+        const filePath = buildOutputPath(resolvedOut, outDir, ab, targets.length, format);
 
         await locator.screenshot({
           path: filePath,
-          type: format === "webp" ? "png" : format,
+          type: format,
         });
         outputs.push(filePath);
       }
@@ -83,6 +115,93 @@ export async function renderProject(opts: RenderOptions): Promise<string[]> {
   }
 
   return outputs;
+}
+
+async function locateArtboard(
+  page: Page,
+  ab: ArtboardInfo,
+  fallbackIndex: number
+): Promise<Locator> {
+  const escaped = ab.id.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  const byId = page.locator(`[data-artboard="${escaped}"], [id="${escaped}"]`).first();
+  if ((await byId.count()) > 0) {
+    return byId;
+  }
+  return page.locator(".artboard").nth(fallbackIndex);
+}
+
+async function isolateArtboardForPdf(
+  page: Page,
+  ab: ArtboardInfo,
+  fallbackIndex: number
+): Promise<void> {
+  await page.evaluate(
+    ({ id, index, width, height }) => {
+      const all = Array.from(document.querySelectorAll(".artboard"));
+      let target: Element | null = null;
+      for (const el of all) {
+        el.removeAttribute("data-hc-active");
+        if (
+          !target &&
+          (el.getAttribute("data-artboard") === id || el.getAttribute("id") === id)
+        ) {
+          target = el;
+        }
+      }
+      if (!target && index >= 0 && index < all.length) {
+        target = all[index];
+      }
+      if (!target) {
+        throw new Error(`Artboard "${id}" not found in DOM.`);
+      }
+      target.setAttribute("data-hc-active", "true");
+
+      let styleEl = document.getElementById("hc-pdf-style");
+      if (!styleEl) {
+        styleEl = document.createElement("style");
+        styleEl.id = "hc-pdf-style";
+        document.head.appendChild(styleEl);
+      }
+      styleEl.textContent = `
+        @page { size: ${width}px ${height}px; margin: 0; }
+        html, body {
+          margin: 0 !important;
+          padding: 0 !important;
+          background: transparent !important;
+          width: ${width}px !important;
+          height: ${height}px !important;
+          overflow: hidden !important;
+          display: block !important;
+        }
+        .artboard:not([data-hc-active="true"]) {
+          display: none !important;
+        }
+        .artboard[data-hc-active="true"] {
+          position: fixed !important;
+          left: 0 !important;
+          top: 0 !important;
+          margin: 0 !important;
+          width: ${width}px !important;
+          height: ${height}px !important;
+        }
+      `;
+    },
+    { id: ab.id, index: fallbackIndex, width: ab.width, height: ab.height }
+  );
+}
+
+function buildOutputPath(
+  resolvedOut: string,
+  outDir: string,
+  ab: ArtboardInfo,
+  totalTargets: number,
+  format: string
+): string {
+  if (totalTargets === 1) {
+    return resolvedOut;
+  }
+  const baseName = path.basename(resolvedOut, path.extname(resolvedOut));
+  return path.join(outDir, `${baseName}-${ab.id}.${format}`);
 }
 
 function inferFormat(outPath: string): "png" | "jpeg" | "webp" | "pdf" {
