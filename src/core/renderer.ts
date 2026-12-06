@@ -138,16 +138,18 @@ async function isolateArtboardForPdf(
   await page.evaluate(
     ({ id, index, width, height }) => {
       const all = Array.from(document.querySelectorAll(".artboard"));
-      let target: Element | null = null;
-      for (const el of all) {
-        el.removeAttribute("data-hc-active");
-        if (
-          !target &&
-          (el.getAttribute("data-artboard") === id || el.getAttribute("id") === id)
-        ) {
-          target = el;
-        }
-      }
+      document
+        .querySelectorAll("[data-hc-active], [data-hc-ancestor], [data-hc-hide]")
+        .forEach((el) => {
+          el.removeAttribute("data-hc-active");
+          el.removeAttribute("data-hc-ancestor");
+          el.removeAttribute("data-hc-hide");
+        });
+
+      let target: Element | null =
+        all.find(
+          (el) => el.getAttribute("data-artboard") === id || el.getAttribute("id") === id
+        ) ?? null;
       if (!target && index >= 0 && index < all.length) {
         target = all[index];
       }
@@ -155,6 +157,30 @@ async function isolateArtboardForPdf(
         throw new Error(`Artboard "${id}" not found in DOM.`);
       }
       target.setAttribute("data-hc-active", "true");
+
+      // Walk up to <body>: hide every sibling at each level (other artboards,
+      // headers, overlays) and flag ancestors so their layout effects (margin,
+      // padding, transform, ...) can be neutralized. Descendants of the target,
+      // including nested artboards, are left untouched.
+      let node: Element = target;
+      while (node.parentElement && node !== document.body) {
+        const parent: Element = node.parentElement;
+        // Bare text nodes can't carry an attribute: wrap them so they can be hidden.
+        for (const child of Array.from(parent.childNodes)) {
+          if (child.nodeType === Node.TEXT_NODE && child.textContent?.trim()) {
+            const span = document.createElement("span");
+            parent.insertBefore(span, child);
+            span.appendChild(child);
+          }
+        }
+        for (const sibling of Array.from(parent.children)) {
+          if (sibling !== node) sibling.setAttribute("data-hc-hide", "true");
+        }
+        if (parent !== document.body && parent !== document.documentElement) {
+          parent.setAttribute("data-hc-ancestor", "true");
+        }
+        node = parent;
+      }
 
       let styleEl = document.getElementById("hc-pdf-style");
       if (!styleEl) {
@@ -167,17 +193,39 @@ async function isolateArtboardForPdf(
         html, body {
           margin: 0 !important;
           padding: 0 !important;
+          border: 0 !important;
           background: transparent !important;
           width: ${width}px !important;
           height: ${height}px !important;
           overflow: hidden !important;
           display: block !important;
+          transform: none !important;
         }
-        .artboard:not([data-hc-active="true"]) {
+        [data-hc-hide] {
           display: none !important;
         }
-        .artboard[data-hc-active="true"] {
-          position: fixed !important;
+        [data-hc-ancestor] {
+          display: block !important;
+          position: static !important;
+          margin: 0 !important;
+          padding: 0 !important;
+          border: 0 !important;
+          width: auto !important;
+          height: auto !important;
+          min-width: 0 !important;
+          min-height: 0 !important;
+          max-width: none !important;
+          max-height: none !important;
+          overflow: visible !important;
+          transform: none !important;
+          filter: none !important;
+          perspective: none !important;
+          contain: none !important;
+          gap: 0 !important;
+        }
+        [data-hc-active="true"] {
+          display: block !important;
+          position: relative !important;
           left: 0 !important;
           top: 0 !important;
           margin: 0 !important;
