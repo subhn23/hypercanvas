@@ -5,6 +5,8 @@ import chokidar from "chokidar";
 import { WebSocketServer } from "ws";
 import { editElement, locateElement } from "../core/edit.js";
 import { configuredGrid, gridOverlayCss } from "../core/grid.js";
+import { loadBrand, resolveSwatches } from "../core/swatches.js";
+import { loadStyles, resolveStyles } from "../core/textstyles.js";
 import { loadProjectConfig, parseArtboardsFromHtml } from "../core/project.js";
 import { STUDIO_TOOLS_SCRIPT } from "./tools-script.js";
 
@@ -96,6 +98,23 @@ export function startPreviewServer(projectDir: string, port = 4400, opts: { exit
       }
       return;
     }
+    if (rawUrl === "/__api/swatches" && req.method === "GET") {
+      try {
+        json(res, 200, { swatches: resolveSwatches(loadBrand(resolvedRoot).brand).map((s) => ({ name: s.name, hex: s.hex, cmyk: s.cmyk, pantone: s.pantone ?? null })) });
+      } catch (err) {
+        json(res, 200, { swatches: [], note: err instanceof Error ? err.message : String(err) });
+      }
+      return;
+    }
+    if (rawUrl === "/__api/styles" && req.method === "GET") {
+      try {
+        const sheet = loadStyles(resolvedRoot);
+        json(res, 200, { prefix: sheet.prefix ?? "ts", styles: Object.keys(resolveStyles(sheet)) });
+      } catch (err) {
+        json(res, 200, { prefix: "ts", styles: [], note: err instanceof Error ? err.message : String(err) });
+      }
+      return;
+    }
     if (rawUrl === "/__api/locate" && req.method === "GET") {
       const q = new URL(req.url ?? "", "http://x").searchParams;
       try {
@@ -111,13 +130,14 @@ export function startPreviewServer(projectDir: string, port = 4400, opts: { exit
       readJsonBody(req).then(
         (body) => {
           try {
-            const b = body as { docIndex?: unknown; tag?: unknown; text?: unknown; style?: unknown };
+            const b = body as { docIndex?: unknown; tag?: unknown; text?: unknown; style?: unknown; classes?: unknown };
             if (!Number.isInteger(b.docIndex)) throw new Error("docIndex must be an integer.");
             json(res, 200, editElement(resolvedRoot, {
               docIndex: b.docIndex as number,
               tag: typeof b.tag === "string" ? b.tag : undefined,
               text: typeof b.text === "string" ? b.text : undefined,
               style: b.style && typeof b.style === "object" ? (b.style as Record<string, string>) : undefined,
+              classes: b.classes && typeof b.classes === "object" ? (b.classes as { add?: string[]; remove?: string[] }) : undefined,
             }));
           } catch (err) {
             json(res, 400, { error: err instanceof Error ? err.message : String(err) });
@@ -289,6 +309,13 @@ function getStudioHtml(projectName: string): string {
     #overlay { position: absolute; left: 0; top: 0; pointer-events: none; }
     #overlay .ab-grid { position: absolute; pointer-events: none; background-repeat: no-repeat; }
     #overlay .ab-safe { position: absolute; border: 1px dashed #ff00aa; pointer-events: none; box-sizing: border-box; }
+    #overlay .ab-bleed { position: absolute; border: 1px dashed #ff3b30; pointer-events: none; box-sizing: border-box; }
+    #overlay .ab-crop { position: absolute; background: #000; box-shadow: 0 0 0 0.5px #fff; pointer-events: none; }
+    #panel .swatches { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
+    #panel .swatch { width: 20px; height: 20px; border-radius: 4px; border: 1px solid #363d4d; cursor: pointer; padding: 0; }
+    #panel .swatch:hover { outline: 2px solid #fff; }
+    #panel select { width: 150px; background: #121418; color: #e6e8ec; border: 1px solid #363d4d; border-radius: 4px; padding: 4px 6px; font-size: 12px; }
+    #panel .hint { color: #6b7385; font-size: 11px; margin: 2px 0; }
     #overlay .guide { position: absolute; background: #00d4ff; pointer-events: none; }
     #overlay .guide.h { height: 0; border-top: 1px solid #00d4ff; background: none; }
     #overlay .guide.v { width: 0; border-left: 1px solid #00d4ff; background: none; }
@@ -336,6 +363,8 @@ function getStudioHtml(projectName: string): string {
       <button id="btnGrid" onclick="toggle('grid')">Grid</button>
       <button id="btnSafe" onclick="toggle('safe')">Safe</button>
       <input id="safeInput" type="number" min="1" value="24" style="width:52px;background:#121418;color:#e6e8ec;border:1px solid #363d4d;border-radius:4px;padding:4px" title="Safe margin in px" />
+      <button id="btnBleed" onclick="toggle('bleed')" title="Print bleed and crop marks">Bleed</button>
+      <input id="bleedInput" type="number" min="1" max="200" value="11" style="width:48px;background:#121418;color:#e6e8ec;border:1px solid #363d4d;border-radius:4px;padding:4px" title="Bleed in px (3mm = 11.34px)" />
       <button id="btnInspect" onclick="toggle('inspect')">Inspect</button>
     </div>
   </header>

@@ -246,7 +246,7 @@ Notes:
 - `--bleed` extends a solid artboard background into the bleed; images and gradients must overflow the artboard themselves (content is clipped at the bleed edge). Crop marks sit outside the bleed. Bleed and marks are PDF-only.
 - `cmyk` without `--profile` uses Ghostscript's generic CMYK profile and prints a reminder: for press-accurate color pass your printer's ICC. The conversion is checked at the operator level (CMYK fills, no RGB left), and PDF/X-1a/3/4 files carry an output intent.
 - `swatches` derives CMYK from the hex when `cmyk` is not set (marked with `*`); that conversion has no color profile, so set real values for print.
-- Not done yet: studio overlays for guides/grids and a studio swatch/style/inspector panel (those belong to the Phase 6 studio work).
+- The studio has a **Bleed** overlay (with crop marks), brand swatch chips and a text-style picker in the inspector; see [Studio & workflow](#studio--workflow).
 
 ---
 
@@ -258,8 +258,10 @@ hypercanvas preview my-post        # http://localhost:4400/__studio
 
 Studio toolbar:
 - **Rulers** (px from the page origin). Drag from a ruler to drop a guide; drag it back onto the ruler to delete it; Shift-click a ruler to clear all. Guides persist in the browser.
-- **Grid** draws the project's `grid` (columns, gutters, margins, baseline) on every artboard; **Safe** draws a dashed safe-area inset (set the px next to it).
+- **Grid** draws the project's `grid` (columns, gutters, margins, baseline) on every artboard; **Safe** draws a dashed safe-area inset (set the px next to it). **Bleed** draws the print bleed box and crop marks outside it (set the bleed in px next to it; 3 mm = 11.34 px), matching `render --bleed --crop-marks`.
 - **Inspect**: hover to outline an element, click to select it. The panel shows its selector, size and position inside the artboard, font, and the **source `file:line`**. Edit its text (text-only elements), colour, background and font size, then **Apply to source**: the change is written into your HTML (inline style) and the canvas live-reloads. Only a whitelist of style properties can be written, values are sanitised, and writes are accepted only from the studio page itself (same-origin JSON), not from other sites.
+  - With a `brand.json`, the panel shows **brand swatches**: click one to set the text colour, Shift-click to set the background, then Apply.
+  - With a `styles.json`, a **Text style** picker applies a `ts-*` class to the element (replacing any previous `ts-*` class; "(none)" removes it). Run `hypercanvas styles sync` so the classes exist in your CSS.
 
 Elements are matched to the source by document order, so elements created by JavaScript can be inspected but not edited (you get a clear message).
 
@@ -275,7 +277,7 @@ hypercanvas fonts subset                     # keep only the characters your pro
 
 `fonts subset` keeps OpenType shaping (Devanagari conjuncts render pixel-identically, verified), adds printable ASCII so small edits don't break (`--no-ascii` to drop), and warns when the page has scripts, since text they create can't be seen (`--text "..."` keeps extra characters).
 
-Agent tools (MCP): `get_element_styles` (computed styles and artboard-relative rect for a selector), `update_css_variable` (changes a declared `--var` everywhere), `set_artboard_size`, `edit_element`, `locate_element`.
+Agent tools (MCP): `get_element_styles` (computed styles and artboard-relative rect for a selector), `update_css_variable` (changes a declared `--var` everywhere), `set_artboard_size`, `edit_element` (text, inline style and/or `classes: {add, remove}`), `locate_element`.
 
 ---
 

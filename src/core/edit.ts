@@ -62,6 +62,8 @@ export interface EditRequest extends ElementRef {
   text?: string;
   /** Inline style declarations to set (property -> value). An empty string removes the declaration. */
   style?: Record<string, string>;
+  /** Add/remove CSS classes on the element (class names only: letters, digits, - and _). */
+  classes?: { add?: string[]; remove?: string[] };
 }
 
 export interface EditResult {
@@ -113,7 +115,30 @@ export function editElement(projectDir: string, req: EditRequest): EditResult {
     }
     changed.push(...Object.keys(clean).map((k) => `style:${k}`));
   }
-  if (edits.length === 0) throw new Error("Nothing to change: provide text and/or style.");
+  if (req.classes && ((req.classes.add?.length ?? 0) + (req.classes.remove?.length ?? 0)) > 0) {
+    const valid = /^[A-Za-z_][\w-]*$/;
+    const add = req.classes.add ?? [];
+    const remove = req.classes.remove ?? [];
+    for (const c of [...add, ...remove]) if (typeof c !== "string" || !valid.test(c)) throw new Error(`Invalid class name "${c}".`);
+    const existing = (el.attrs?.find((a) => a.name === "class")?.value ?? "").split(/\s+/).filter(Boolean);
+    const next = existing.filter((c) => !remove.includes(c));
+    for (const c of add) if (!next.includes(c)) next.push(c);
+    if (next.join(" ") !== existing.join(" ")) {
+      const attrLoc = loc.attrs?.class;
+      const attr = next.length ? `class="${next.join(" ")}"` : "";
+      if (attrLoc) {
+        // dropping the whole attribute: also drop the whitespace before it
+        let start = attrLoc.startOffset;
+        if (!attr) while (start > 0 && /\s/.test(e.html[start - 1])) start--;
+        edits.push({ start, end: attrLoc.endOffset, text: attr });
+      } else if (attr) {
+        const at = loc.startTag.startOffset + 1 + el.nodeName.length;
+        edits.push({ start: at, end: at, text: ` ${attr}` });
+      }
+      changed.push(...add.map((c) => `class:+${c}`), ...remove.map((c) => `class:-${c}`));
+    }
+  }
+  if (edits.length === 0) throw new Error("Nothing to change: provide text, style and/or classes.");
   fs.writeFileSync(e.path, applyEdits(e.html, edits));
   return { file: e.rel, line: loc.startLine ?? 0, changed };
 }

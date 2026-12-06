@@ -185,3 +185,89 @@ test("UI: with Inspect off, clicking the canvas selects nothing", async () => {
   assert.equal(await page.locator("#panel").isVisible(), false);
   await page.close();
 });
+
+test("API: swatches and text styles come from brand.json / styles.json, and are empty when absent", async () => {
+  const { base, dir } = await boot();
+  const none = await (await fetch(`${base}/__api/swatches`)).json();
+  assert.deepEqual(none.swatches, []);
+  assert.deepEqual((await (await fetch(`${base}/__api/styles`)).json()).styles, []);
+  fs.writeFileSync(path.join(dir, "brand.json"), JSON.stringify({ colors: { navy: { hex: "#254065", cmyk: [85, 60, 30, 25], pantone: "534 C" }, teal: { hex: "#0a7690" } } }));
+  fs.writeFileSync(path.join(dir, "styles.json"), JSON.stringify({ styles: { heading: { fontSize: 48 }, body: { fontSize: 16 } } }));
+  const sw = await (await fetch(`${base}/__api/swatches`)).json();
+  assert.deepEqual(sw.swatches.map((s) => [s.name, s.hex, s.pantone]), [["navy", "#254065", "534 C"], ["teal", "#0a7690", null]]);
+  assert.deepEqual(await (await fetch(`${base}/__api/styles`)).json(), { prefix: "ts", styles: ["heading", "body"] });
+});
+
+test("UI: bleed overlay and crop marks follow the bleed value", async () => {
+  const { base } = await boot();
+  const page = await (await getBrowser()).newPage({ viewport: { width: 1400, height: 900 } });
+  await page.goto(`${base}/__studio`);
+  await page.waitForFunction(() => document.getElementById("canvas").contentDocument?.querySelector(".artboard"));
+  await page.waitForFunction(() => document.querySelector("#artboardMeta")?.textContent.includes("main"));
+  assert.equal(await page.locator("[data-overlay='bleed']").count(), 0);
+  await page.click("#btnBleed");
+  await page.fill("#bleedInput", "20");
+  const box = await page.locator("[data-overlay='bleed']").evaluate((e) => [e.style.width, e.style.height]);
+  assert.deepEqual(box, ["440px", "280px"]);
+  assert.equal(await page.locator("[data-overlay='crop']").count(), 8, "two marks per corner");
+  // marks sit outside the bleed box, never over the artwork
+  const outside = await page.evaluate(() => {
+    const b = document.querySelector("[data-overlay='bleed']");
+    const bl = parseFloat(b.style.left), bt = parseFloat(b.style.top), br = bl + parseFloat(b.style.width), bb = bt + parseFloat(b.style.height);
+    return [...document.querySelectorAll("[data-overlay='crop']")].every((c) => {
+      const l = parseFloat(c.style.left), t = parseFloat(c.style.top), r = l + parseFloat(c.style.width), bo = t + parseFloat(c.style.height);
+      return r <= bl || l >= br || bo <= bt || t >= bb;
+    });
+  });
+  assert.equal(outside, true);
+  await page.click("#btnBleed");
+  assert.equal(await page.locator("[data-overlay='bleed'], [data-overlay='crop']").count(), 0, "toggles off");
+  await page.close();
+});
+
+test("UI: inspector offers brand swatches and text styles, and writes them to the source", async () => {
+  const { base, dir } = await boot();
+  fs.writeFileSync(path.join(dir, "brand.json"), JSON.stringify({ colors: { navy: { hex: "#254065" }, red: { hex: "#c62828" } } }));
+  fs.writeFileSync(path.join(dir, "styles.json"), JSON.stringify({ styles: { heading: { fontSize: 48 }, body: { fontSize: 16 } } }));
+  const page = await (await getBrowser()).newPage({ viewport: { width: 1400, height: 900 } });
+  await page.goto(`${base}/__studio`);
+  await page.waitForFunction(() => document.getElementById("canvas").contentDocument?.querySelector("#msg"));
+  await page.click("#btnInspect");
+  const frame = page.frameLocator("#canvas");
+  await frame.locator("#msg").click();
+  await page.waitForSelector("#eStyle");
+  assert.equal(await page.locator(".swatch").count(), 2);
+
+  // swatch click sets the text color, shift-click the background
+  await page.locator(".swatch[data-hex='#c62828']").click();
+  await page.locator(".swatch[data-hex='#254065']").click({ modifiers: ["Shift"] });
+  await page.selectOption("#eStyle", "ts-heading");
+  await page.click("#eApply");
+  await page.waitForFunction(() => /Saved/.test(document.getElementById("eMsg")?.textContent ?? ""));
+  let html = read(dir);
+  assert.match(html, /<p class="ts-heading" id="msg" style="position:absolute;left:20px;top:120px;color:#c62828;background-color:#254065">/);
+
+  // the live reload rebuilds the panel: mark the current one, then wait until it has been replaced
+  const rerendered = async () => {
+    await page.waitForFunction(() => !document.getElementById("eStyle")?.dataset.old);
+  };
+  const applyStyle = async (value) => {
+    await page.locator("#eStyle").evaluate((e) => { e.dataset.old = "1"; });
+    await page.selectOption("#eStyle", value);
+    await page.click("#eApply");
+    await rerendered();
+  };
+
+  // switching style replaces the previous ts- class instead of stacking them
+  await rerendered();
+  await applyStyle("ts-body");
+  html = read(dir);
+  assert.match(html, /class="ts-body"/);
+  assert.doesNotMatch(html, /ts-heading/);
+  assert.equal(await page.locator("#eStyle").inputValue(), "ts-body");
+
+  // choosing "(none)" removes the class attribute (and the whitespace before it)
+  await applyStyle("");
+  assert.match(read(dir), /<p id="msg" style="position:absolute;left:20px;top:120px;color:#c62828;background-color:#254065">/);
+  await page.close();
+});

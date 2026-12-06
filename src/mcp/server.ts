@@ -666,10 +666,11 @@ export async function startMcpServer(defaultProjectDir?: string): Promise<void> 
 
   server.tool(
     "edit_element",
-    "Edit one element in the HTML source by its document-order index (as shown by the studio inspector): replace its text and/or set inline style properties",
+    "Edit one element in the HTML source by its document-order index (as shown by the studio inspector): replace its text, set inline style properties and/or add/remove classes (text styles)",
     {
       docIndex: z.number().int().min(0), tag: z.string().optional(), text: z.string().optional(),
       style: z.record(z.string()).optional().describe("e.g. {\"color\": \"#c62828\", \"font-size\": \"48px\"}; empty string removes"),
+      classes: z.object({ add: z.array(z.string()).optional(), remove: z.array(z.string()).optional() }).optional().describe("CSS classes to add/remove, e.g. a text style {\"add\": [\"ts-heading\"], \"remove\": [\"ts-body\"]}"),
       projectDir: z.string().optional(),
     },
     ({ projectDir, ...req }) => wrap(async () => editElement(resolveProjectDir(projectDir ?? defaultProjectDir), req))()

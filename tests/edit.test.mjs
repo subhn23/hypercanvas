@@ -167,3 +167,25 @@ test("getElementStyles: computed styles, artboard-relative rect, and clear error
   await assert.rejects(getElementStyles(d, "##bad"), /Invalid selector/);
   await assert.rejects(getElementStyles(d, "h1", ["Color;"]), /Invalid property/);
 });
+
+test("editElement classes: add, add to existing, remove, dedupe, and validate names", () => {
+  const d = project();
+  const i = idx(read(d), 'id="msg"');
+  let r = editElement(d, { docIndex: i, tag: "p", classes: { add: ["ts-heading"] } });
+  assert.deepEqual(r.changed, ["class:+ts-heading"]);
+  assert.match(read(d), /<p id="msg" class="note ts-heading">/);
+  assert.throws(() => editElement(d, { docIndex: i, classes: { add: ["ts-heading"] } }), /Nothing to change/); // already present
+  r = editElement(d, { docIndex: i, classes: { remove: ["ts-heading"], add: ["ts-body"] } });
+  assert.match(read(d), /<p id="msg" class="note ts-body">/);
+  // untouched siblings stay byte-identical
+  assert.equal(read(d).replace(/class="note ts-body"/, 'class="note"'), HTML);
+  // no class attr yet -> one is created
+  const j = idx(read(d), 'id="title"');
+  editElement(d, { docIndex: j, classes: { add: ["big"] } });
+  assert.match(read(d), /<h1 class="big" id="title" style="color:#fff;margin:0">/);
+  // removing the last class drops the attribute
+  editElement(d, { docIndex: j, classes: { remove: ["big"] } });
+  assert.match(read(d), /<h1 id="title" style="color:#fff;margin:0">/);
+  assert.throws(() => editElement(d, { docIndex: i, classes: { add: ['x" onclick="y'] } }), /Invalid class name/);
+  assert.throws(() => editElement(d, { docIndex: i, classes: { add: [] } }), /Nothing to change/);
+});

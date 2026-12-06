@@ -5,7 +5,9 @@
  */
 export const STUDIO_TOOLS_SCRIPT = String.raw`
 (function () {
-  var state = { rulers: false, grid: false, safe: false, inspect: false };
+  var state = { rulers: false, grid: false, safe: false, bleed: false, inspect: false };
+  var swatches = [];
+  var textStyles = { prefix: 'ts', styles: [] };
   var project = null;
   var guides = [];
   var selected = null; // { index, tag }
@@ -17,13 +19,18 @@ export const STUDIO_TOOLS_SCRIPT = String.raw`
   var rulerV = document.getElementById('rulerV');
   var panelBody = document.getElementById('panelBody');
   var safeInput = document.getElementById('safeInput');
+  var bleedInput = document.getElementById('bleedInput');
   var GUIDE_KEY = 'hypercanvas-guides:' + location.host;
 
   try { guides = JSON.parse(localStorage.getItem(GUIDE_KEY) || '[]'); } catch (e) { guides = []; }
   function saveGuides() { try { localStorage.setItem(GUIDE_KEY, JSON.stringify(guides)); } catch (e) {} }
 
   function loadProject() {
-    return fetch('/__api/project').then(function (r) { return r.json(); }).then(function (p) { project = p; redraw(); });
+    var extras = Promise.all([
+      fetch('/__api/swatches').then(function (r) { return r.json(); }).then(function (j) { swatches = j.swatches || []; }, function () {}),
+      fetch('/__api/styles').then(function (r) { return r.json(); }).then(function (j) { textStyles = { prefix: j.prefix || 'ts', styles: j.styles || [] }; }, function () {})
+    ]);
+    return fetch('/__api/project').then(function (r) { return r.json(); }).then(function (p) { project = p; return extras; }).then(redraw);
   }
 
   function boards() {
@@ -71,6 +78,22 @@ export const STUDIO_TOOLS_SCRIPT = String.raw`
         s.setAttribute('data-overlay', 'safe');
         overlay.appendChild(s);
       }
+    });
+    if (state.bleed) list.forEach(function (el) {
+      var r = el.getBoundingClientRect();
+      var b = Math.max(1, Math.min(200, Number(bleedInput.value) || 11));
+      var bx = div('ab-bleed', 'left:' + (r.left - b) + 'px;top:' + (r.top - b) + 'px;width:' + (r.width + 2 * b) + 'px;height:' + (r.height + 2 * b) + 'px;');
+      bx.setAttribute('data-overlay', 'bleed');
+      overlay.appendChild(bx);
+      var L = 14, GAP = 4, lo = b + GAP;
+      // crop marks sit outside the bleed, in line with the trim edges (one horizontal and one vertical per corner)
+      [[r.left, r.top, -1, -1], [r.right, r.top, 1, -1], [r.left, r.bottom, -1, 1], [r.right, r.bottom, 1, 1]].forEach(function (c) {
+        var x = c[0], y = c[1], sx = c[2], sy = c[3];
+        var h = div('ab-crop', 'left:' + (sx < 0 ? x - lo - L : x + lo) + 'px;top:' + y + 'px;width:' + L + 'px;height:1px;');
+        var vv = div('ab-crop', 'left:' + x + 'px;top:' + (sy < 0 ? y - lo - L : y + lo) + 'px;width:1px;height:' + L + 'px;');
+        h.setAttribute('data-overlay', 'crop'); vv.setAttribute('data-overlay', 'crop');
+        overlay.appendChild(h); overlay.appendChild(vv);
+      });
     });
     var W = doc ? Math.max(doc.documentElement.scrollWidth, 1) : 1;
     var H = doc ? Math.max(doc.documentElement.scrollHeight, 1) : 1;
@@ -153,6 +176,7 @@ export const STUDIO_TOOLS_SCRIPT = String.raw`
   rulerH.addEventListener('mousedown', function (e) { startGuideDrag('h', e); });
   rulerV.addEventListener('mousedown', function (e) { startGuideDrag('v', e); });
   safeInput.addEventListener('input', redraw);
+  bleedInput.addEventListener('input', redraw);
 
   // ---------- inspector ----------
   function allElements(doc) { return doc.querySelectorAll('*'); }
@@ -203,9 +227,20 @@ export const STUDIO_TOOLS_SCRIPT = String.raw`
       '<div class="kv src" id="pSrc">locating source...</div>' +
       '<h3 style="margin-top:12px">Edit</h3>';
     if (editableText) html += '<div class="row"><label>Text</label><textarea id="eText">' + esc(el.textContent) + '</textarea></div>';
+    var tsPrefix = textStyles.prefix + '-';
+    var currentTs = Array.prototype.slice.call(el.classList).filter(function (c) { return c.indexOf(tsPrefix) === 0; })[0] || '';
+    if (textStyles.styles.length) {
+      html += '<div class="row"><label>Text style</label><select id="eStyle"><option value="">(none)</option>' +
+        textStyles.styles.map(function (n) { var full = tsPrefix + n; return '<option value="' + esc(full) + '"' + (full === currentTs ? ' selected' : '') + '>' + esc(n) + '</option>'; }).join('') +
+        '</select></div>';
+    }
     html += '<div class="row"><label>Color</label><input type="color" id="eColor" value="' + toHex(cs.color) + '"></div>' +
       '<div class="row"><label>Background</label><input type="color" id="eBg" value="' + toHex(cs.backgroundColor) + '"></div>' +
       '<div class="row"><label>Font size</label><input type="text" id="eSize" value="' + esc(cs.fontSize) + '"></div>' +
+      (swatches.length
+        ? '<div class="hint">Brand swatches: click = text color, shift-click = background</div><div class="swatches">' +
+          swatches.map(function (s) { return '<button class="swatch" data-hex="' + esc(s.hex) + '" title="' + esc(s.name + ' ' + s.hex + (s.pantone ? ' · ' + s.pantone : '')) + '" style="background:' + esc(s.hex) + '"></button>'; }).join('') + '</div>'
+        : '') +
       '<button id="eApply" style="margin-top:8px;width:100%">Apply to source</button><div id="eMsg"></div>';
     panelBody.innerHTML = html;
     var i = selected.index;
@@ -213,11 +248,14 @@ export const STUDIO_TOOLS_SCRIPT = String.raw`
       var n = document.getElementById('pSrc');
       if (n) n.textContent = loc.error ? loc.error : loc.file + ':' + loc.line;
     });
-    document.getElementById('eApply').addEventListener('click', function () { applyEdit(el, cs, editableText); });
+    Array.prototype.forEach.call(panelBody.querySelectorAll('.swatch'), function (b) {
+      b.addEventListener('click', function (e) { document.getElementById(e.shiftKey ? 'eBg' : 'eColor').value = b.getAttribute('data-hex'); });
+    });
+    document.getElementById('eApply').addEventListener('click', function () { applyEdit(el, cs, editableText, currentTs); });
     if (lastMsg) { var m0 = document.getElementById('eMsg'); m0.className = lastMsg.cls; m0.textContent = lastMsg.text; }
   }
 
-  function applyEdit(el, cs, editableText) {
+  function applyEdit(el, cs, editableText, currentTs) {
     var body = { docIndex: selected.index, tag: selected.tag, style: {} };
     var msg = document.getElementById('eMsg');
     if (editableText) {
@@ -231,7 +269,11 @@ export const STUDIO_TOOLS_SCRIPT = String.raw`
     var size = document.getElementById('eSize').value.trim();
     if (size && size !== cs.fontSize) body.style['font-size'] = size;
     if (!Object.keys(body.style).length) delete body.style;
-    if (body.text === undefined && !body.style) { lastMsg = { cls: 'err', text: 'Nothing changed.' }; msg.className = 'err'; msg.textContent = 'Nothing changed.'; return; }
+    var styleSel = document.getElementById('eStyle');
+    if (styleSel && styleSel.value !== currentTs) {
+      body.classes = { add: styleSel.value ? [styleSel.value] : [], remove: currentTs ? [currentTs] : [] };
+    }
+    if (body.text === undefined && !body.style && !body.classes) { lastMsg = { cls: 'err', text: 'Nothing changed.' }; msg.className = 'err'; msg.textContent = 'Nothing changed.'; return; }
     fetch('/__api/edit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
       .then(function (res) {

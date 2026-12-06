@@ -64,10 +64,10 @@ Goal: `hypercanvas check` catches print/quality problems before render.
 - [x] **4.7 Face-aware crop** (Apple Vision, offline; `--focus faces`, `faces`) *(MCP)*
 
 ## Phase 5 — Layout & print (Affinity/InDesign-style) *(v2, v4)*
-- [x] **5.1 Bleed, crop marks, safe-area overlays** in PDF (`render --bleed --crop-marks --safe-guide`; studio overlay deferred to Phase 6)
+- [x] **5.1 Bleed, crop marks, safe-area overlays** in PDF (`render --bleed --crop-marks --safe-guide`; studio bleed/crop-mark overlay in the Studio toolbar)
 - [x] **5.2 CMYK PDF/X export** (`cmyk --pdfx 1a|3|4 --profile`, Ghostscript) *(MCP: `convert_pdf_cmyk`)*
-- [x] **5.3 Color swatches** — `brand.json`, CMYK/Pantone, `swatches list|sync|sheet|check` (studio panel deferred to Phase 6) *(MCP)*
-- [x] **5.4 Text styles** — `styles.json` → `.ts-*` classes, `styles sync|check` (inspector deferred to Phase 6) *(MCP)*
+- [x] **5.3 Color swatches** — `brand.json`, CMYK/Pantone, `swatches list|sync|sheet|check` (swatch chips in the Studio inspector) *(MCP)*
+- [x] **5.4 Text styles** — `styles.json` → `.ts-*` classes, `styles sync|check` (text-style picker in the Studio inspector) *(MCP)*
 - [x] **5.5 Grids & baseline grid** — `render --grid` overlay + `grid-check` *(MCP: `check_grid`)*
 - [x] **5.6 QR code / barcode** — `qr`, `barcode` (vector SVG; QR verified by decoding) *(MCP)*
 - [x] **5.7 Multi-page documents** — `document` (artboards → one PDF, master overlay, page numbers) *(MCP: `build_document`)*
