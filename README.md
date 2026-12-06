@@ -24,8 +24,8 @@ Hypercanvas is a 100% local, offline-capable replacement for Photoshop, Illustra
 ## Installation
 
 ```bash
-git clone git@github.com:subhn23/hypercnvas.git
-cd hypercnvas
+git clone git@github.com:subhn23/hypercanvas.git
+cd hypercanvas
 npm install
 npx playwright install chromium
 npm run build
