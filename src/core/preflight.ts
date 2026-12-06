@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import { chromium, type Page } from "playwright";
 import {
   type ArtboardInfo,
+  DEFAULT_VIEWPORT,
   type PreflightConfig,
   loadProjectConfig,
   parseArtboardsFromHtml,
@@ -90,10 +91,8 @@ export async function runPreflight(opts: PreflightOptions): Promise<PreflightRep
   const issues: PreflightIssue[] = [];
   const images: ImageReport[] = [];
   try {
-    const maxWidth = Math.max(...artboards.map((a) => a.width), 1);
-    const maxHeight = Math.max(...artboards.map((a) => a.height), 1);
     const context = await browser.newContext({
-      viewport: { width: maxWidth, height: maxHeight },
+      viewport: { ...DEFAULT_VIEWPORT },
       deviceScaleFactor: 1,
     });
     const page = await context.newPage();

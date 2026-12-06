@@ -1,8 +1,15 @@
+import fs from "node:fs";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { alignElements, distributeElements } from "../core/align.js";
 import { compressImages } from "../core/compress.js";
+import { measurePath, runPathOperation } from "../core/pathops.js";
+import { SHAPE_TYPES, generateShape } from "../core/shapes.js";
+import { optimizeSvgFiles } from "../core/svgopt.js";
+import { traceImage } from "../core/trace.js";
+import { textToOutlines } from "../core/text-outline.js";
 import { addGoogleFont } from "../core/fonts.js";
 import { listPresets } from "../core/presets.js";
 import { runPreflight } from "../core/preflight.js";
@@ -86,19 +93,20 @@ export async function startMcpServer(defaultProjectDir?: string): Promise<void> 
 
   server.tool(
     "render_output",
-    "Render a Hypercanvas project to PNG, JPEG, WebP, or PDF. Supports presets (instagram-post, instagram-story, a4-print, a3-print, web-hero or custom), quality, transparency, and rendering all artboards into a folder",
+    "Render a Hypercanvas project to PNG, JPEG, WebP, PDF, or SVG. Supports presets (instagram-post, instagram-story, a4-print, a3-print, web-hero or custom), quality, transparency, and rendering all artboards into a folder",
     {
       projectDir: z.string().optional().describe("Path to the Hypercanvas project directory"),
       outPath: z.string().describe("Output file path (.png, .jpg, .webp, .pdf); a directory when all is true"),
       artboardId: z.string().optional().describe("Optional artboard ID"),
       all: z.boolean().optional().describe("Render every artboard into the outPath directory as <project>-<id>.<ext>"),
-      format: z.enum(["png", "jpeg", "webp", "pdf"]).optional().describe("Output format (default: from extension or preset)"),
+      format: z.enum(["png", "jpeg", "webp", "pdf", "svg"]).optional().describe("Output format (default: from extension or preset)"),
       preset: z.string().optional().describe("Named render preset"),
       scale: z.number().positive().optional().describe("Device scale factor (e.g. 2 or 3 for print/retina); overrides the preset"),
       quality: z.number().int().min(1).max(100).optional().describe("JPEG/WebP quality"),
       transparent: z.boolean().optional().describe("Transparent background (PNG, WebP, PDF)"),
+      svgMode: z.enum(["auto", "native", "foreignobject"]).optional().describe("SVG output mode: native extracts an inline <svg> (editable in vector editors); foreignobject wraps HTML (browser-only)"),
     },
-    async ({ projectDir, outPath, artboardId, all, format, preset, scale, quality, transparent }) => {
+    async ({ projectDir, outPath, artboardId, all, format, preset, scale, quality, transparent, svgMode }) => {
       const dir = resolveProjectDir(projectDir ?? defaultProjectDir);
       const warnings: string[] = [];
       try {
@@ -112,6 +120,7 @@ export async function startMcpServer(defaultProjectDir?: string): Promise<void> 
           scale,
           quality,
           transparent,
+          svgMode,
           onWarning: (m) => warnings.push(m),
         });
         return {
@@ -136,6 +145,196 @@ export async function startMcpServer(defaultProjectDir?: string): Promise<void> 
       const dir = resolveProjectDir(projectDir ?? defaultProjectDir);
       const presets = listPresets(loadProjectConfig(dir));
       return { content: [{ type: "text", text: JSON.stringify(presets, null, 2) }] };
+    }
+  );
+
+  server.tool(
+    "path_operation",
+    "Vector path operations on SVG path data: union, subtract (a minus b), intersect, exclude (XOR), simplify, offset (grow/shrink), stroke (stroke-to-path), dash. Output renders correctly under both nonzero and evenodd fill rules. Inputs are path data or SVG markup",
+    {
+      op: z.enum(["union", "subtract", "intersect", "exclude", "simplify", "offset", "stroke", "dash"]),
+      a: z.string().describe("Path data (d attribute) or SVG markup"),
+      b: z.string().optional().describe("Second path for union/subtract/intersect/exclude"),
+      distance: z.number().optional().describe("offset: positive grows, negative shrinks"),
+      width: z.number().positive().optional().describe("stroke: stroke width"),
+      join: z.enum(["miter", "round", "bevel"]).optional(),
+      cap: z.enum(["butt", "round", "square"]).optional(),
+      miterLimit: z.number().positive().optional(),
+      on: z.number().positive().optional().describe("dash: dash length"),
+      off: z.number().min(0).optional().describe("dash: gap length (default: same as on)"),
+      phase: z.number().optional().describe("dash: start offset"),
+      fillRule: z.enum(["nonzero", "evenodd"]).optional().describe("How the input is interpreted"),
+      precision: z.number().int().min(0).max(8).optional(),
+    },
+    async (req) => {
+      try {
+        const r = await runPathOperation(req);
+        return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }] };
+      } catch (err) {
+        return { isError: true, content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }] };
+      }
+    }
+  );
+
+  server.tool(
+    "generate_shape",
+    `Generate SVG path data for a shape: ${SHAPE_TYPES.join(", ")}. Returns the path data and its bounds`,
+    {
+      type: z.enum(SHAPE_TYPES as [string, ...string[]]),
+      cx: z.number().optional(),
+      cy: z.number().optional(),
+      points: z.number().int().optional().describe("star: number of points"),
+      outer: z.number().positive().optional().describe("star outer radius, or polygon/circle radius"),
+      inner: z.number().positive().optional().describe("star inner radius"),
+      sides: z.number().int().optional().describe("polygon sides"),
+      angle: z.number().optional().describe("rotation in degrees"),
+      width: z.number().positive().optional(),
+      height: z.number().positive().optional(),
+      rx: z.number().min(0).optional(),
+      ry: z.number().min(0).optional(),
+      chamfer: z.number().min(0).optional(),
+      length: z.number().positive().optional(),
+      headLength: z.number().positive().optional(),
+      headWidth: z.number().positive().optional(),
+      shaftWidth: z.number().positive().optional(),
+      precision: z.number().int().min(0).max(8).optional(),
+    },
+    async (spec) => {
+      try {
+        const d = generateShape(spec as Parameters<typeof generateShape>[0]);
+        const bounds = await measurePath(d, spec.precision ?? 3);
+        return { content: [{ type: "text", text: JSON.stringify({ d, bounds }, null, 2) }] };
+      } catch (err) {
+        return { isError: true, content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }] };
+      }
+    }
+  );
+
+  server.tool(
+    "align_elements",
+    "Align elements (CSS selectors) to the artboard, to each other's bounding box, or to the first element, by rewriting their inline left/top (or right/bottom) in the HTML source. The elements must be positioned (absolute/relative) unless force is set",
+    {
+      projectDir: z.string().optional().describe("Path to the Hypercanvas project directory"),
+      selectors: z.array(z.string().min(1)).min(1).describe("CSS selectors; every match is an item"),
+      to: z.enum(["artboard", "selection", "first"]).optional().describe("Align relative to the artboard (default), the selection's bounding box, or the first element"),
+      horizontal: z.enum(["left", "center", "right"]).optional(),
+      vertical: z.enum(["top", "middle", "bottom"]).optional(),
+      force: z.boolean().optional().describe("Make static elements position:relative instead of failing"),
+      dryRun: z.boolean().optional(),
+    },
+    async ({ projectDir, ...opts }) => {
+      try {
+        const r = await alignElements({ projectDir: resolveProjectDir(projectDir ?? defaultProjectDir), ...opts });
+        return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }] };
+      } catch (err) {
+        return { isError: true, content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }] };
+      }
+    }
+  );
+
+  server.tool(
+    "distribute_elements",
+    "Space elements evenly along the x or y axis (equal gaps between the outermost elements, or a fixed gap) by rewriting their inline positions in the HTML source",
+    {
+      projectDir: z.string().optional().describe("Path to the Hypercanvas project directory"),
+      selectors: z.array(z.string().min(1)).min(1),
+      axis: z.enum(["x", "y"]),
+      gap: z.number().optional().describe("Fixed gap in px; omit for equal spacing (needs 3+ elements)"),
+      force: z.boolean().optional(),
+      dryRun: z.boolean().optional(),
+    },
+    async ({ projectDir, ...opts }) => {
+      try {
+        const r = await distributeElements({ projectDir: resolveProjectDir(projectDir ?? defaultProjectDir), ...opts });
+        return { content: [{ type: "text", text: JSON.stringify(r, null, 2) }] };
+      } catch (err) {
+        return { isError: true, content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }] };
+      }
+    }
+  );
+
+  server.tool(
+    "trace_image",
+    "Trace a bitmap image (PNG/JPEG/WebP) into a vector SVG with Potrace. Supports threshold, invert, despeckle, colors, multi-level posterize, and tracing the alpha channel of transparent logos",
+    {
+      input: z.string().describe("Image file path"),
+      outPath: z.string().describe("Where to write the SVG"),
+      threshold: z.number().min(0).max(255).optional(),
+      invert: z.boolean().optional(),
+      despeckle: z.number().min(0).optional(),
+      cornerThreshold: z.number().min(0).max(1.334).optional(),
+      curveTolerance: z.number().positive().optional(),
+      color: z.string().optional(),
+      background: z.string().optional(),
+      posterize: z.number().int().min(2).max(8).optional(),
+      alpha: z.boolean().optional(),
+      maxSize: z.number().int().positive().optional(),
+      optimize: z.boolean().optional(),
+    },
+    async ({ outPath, ...opts }) => {
+      try {
+        const r = await traceImage(opts);
+        fs.mkdirSync(path.dirname(path.resolve(outPath)), { recursive: true });
+        fs.writeFileSync(path.resolve(outPath), r.svg);
+        const { svg: _svg, ...info } = r;
+        return { content: [{ type: "text", text: JSON.stringify({ ...info, wrote: path.resolve(outPath), bytes: Buffer.byteLength(r.svg) }, null, 2) }] };
+      } catch (err) {
+        return { isError: true, content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }] };
+      }
+    }
+  );
+
+  server.tool(
+    "optimize_svg",
+    "Optimize SVG files with SVGO (keeps viewBox and IDs by default) and report the savings",
+    {
+      path: z.string().describe("SVG file or directory"),
+      outDir: z.string().optional().describe("Write results here instead of replacing files"),
+      recursive: z.boolean().optional(),
+      minifyIds: z.boolean().optional().describe("Allow SVGO to shorten/remove IDs"),
+      precision: z.number().int().min(0).max(8).optional().describe("Decimal places (default 3)"),
+      dryRun: z.boolean().optional(),
+    },
+    async ({ path: target, outDir, recursive, minifyIds, precision, dryRun }) => {
+      try {
+        const report = optimizeSvgFiles({ input: target, outDir, recursive, minifyIds, precision, dryRun });
+        return { content: [{ type: "text", text: JSON.stringify(report, null, 2) }] };
+      } catch (err) {
+        return { isError: true, content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }] };
+      }
+    }
+  );
+
+  server.tool(
+    "text_to_outlines",
+    "Convert text to SVG path outlines using a font file or a project-bundled family (see add_font). Shapes Hindi/Devanagari conjuncts correctly. Returns path data and a standalone SVG; optionally writes it to a file",
+    {
+      projectDir: z.string().optional().describe("Path to the Hypercanvas project directory"),
+      text: z.string().min(1),
+      fontFile: z.string().optional().describe("TTF/OTF/WOFF/WOFF2/TTC font file"),
+      family: z.string().optional().describe("Font family bundled in the project via add_font"),
+      weight: z.number().int().min(1).max(1000).optional(),
+      italic: z.boolean().optional(),
+      size: z.number().positive().optional().describe("Font size in px (default 64)"),
+      fill: z.string().optional(),
+      letterSpacing: z.number().optional(),
+      x: z.number().optional().describe("Baseline origin x"),
+      y: z.number().optional().describe("Baseline origin y"),
+      outPath: z.string().optional().describe("Write the SVG here"),
+    },
+    async ({ projectDir, outPath, ...rest }) => {
+      const dir = resolveProjectDir(projectDir ?? defaultProjectDir);
+      try {
+        const result = textToOutlines({ ...rest, projectDir: dir });
+        if (outPath) {
+          const target = path.resolve(dir, outPath);
+          fs.mkdirSync(path.dirname(target), { recursive: true });
+          fs.writeFileSync(target, result.svg);
+        }
+        return { content: [{ type: "text", text: JSON.stringify({ ...result, wrote: outPath ? path.resolve(dir, outPath) : null }, null, 2) }] };
+      } catch (err) {
+        return { isError: true, content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }] };
+      }
     }
   );
 

@@ -1,0 +1,3 @@
+Mukta (Regular, Devanagari + Latin subsets) is used here as a test fixture.
+Copyright 2015 The Mukta Project Authors (https://github.com/EkType/Mukta).
+Licensed under the SIL Open Font License, Version 1.1: https://openfontlicense.org

@@ -1,0 +1,6 @@
+{
+  "name": "vector-recipes",
+  "version": "1.0.0",
+  "entry": "index.html",
+  "defaultScale": 1
+}

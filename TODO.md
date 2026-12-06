@@ -45,14 +45,14 @@ Goal: `hypercanvas check` catches print/quality problems before render.
 - [x] **2.5 Transparent background export** (`--transparent` for PNG/WebP)
 
 ## Phase 3 — Vector tools (Inkscape-style)
-- [ ] **3.1 Text → outlines** (`opentype.js`) — print-safe logos with no font dependency *(MCP)*
-- [ ] **3.2 `render -o out.svg`** — export an artboard as standalone SVG
-- [ ] **3.3 `svg-optimize`** (SVGO) *(v4)*
-- [ ] **3.4 Boolean path ops** — `path union|subtract|intersect|exclude a b` (paper.js / pathkit) *(MCP)*
-- [ ] **3.5 Path helpers** — star, polygon, rounded/chamfered rect, arrow, offset path, dashed path generators
-- [ ] **3.6 `trace <bitmap>`** — bitmap → SVG (potrace / vtracer)
-- [ ] **3.7 Align & distribute** — `align --to artboard --center|left|right|top|bottom`
-- [ ] **3.8 Reusable symbols** (`<use>`) + docs/examples for gradients, masks, clip-paths, filters
+- [x] **3.1 Text → outlines** (`fontkit`: woff2 + correct Devanagari shaping, mixed-script runs via unicode-range) — print-safe logos with no font dependency *(MCP: `text_to_outlines`)*
+- [x] **3.2 `render -o out.svg`** — export an artboard as standalone SVG (native extraction for inline `<svg>`, `<foreignObject>` with inlined CSS/fonts/images otherwise)
+- [x] **3.3 `svg-optimize`** (SVGO) *(v4)* *(MCP: `optimize_svg`)*
+- [x] **3.4 Boolean path ops** — `path union|subtract|intersect|exclude|simplify|offset|stroke|dash` (Skia PathKit, holes wound correctly) *(MCP: `path_operation`)*
+- [x] **3.5 Path helpers** — `shape` generators (star, polygon, rounded/chamfered rect, arrow, circle, ellipse); offset + dash via `path` *(MCP: `generate_shape`)*
+- [x] **3.6 `trace <bitmap>`** — bitmap → SVG (Potrace; threshold, invert, despeckle, posterize, alpha) *(MCP: `trace_image`)*
+- [x] **3.7 Align & distribute** — `align` / `distribute`, rewrite inline positions in the HTML source *(MCP: `align_elements`, `distribute_elements`)*
+- [x] **3.8 Reusable symbols** (`<use>`) + docs/examples for gradients, masks, clip-paths, filters (`docs/VECTOR-RECIPES.md`, `examples/vector-recipes`, `check` validates `<use>`/`url(#id)`)
 
 ## Phase 4 — Raster tools (GIMP/Photoshop-style) *(v5)*
 - [ ] **4.1 `crop` / `rotate` / `flip`** (Sharp)

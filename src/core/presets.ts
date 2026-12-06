@@ -1,6 +1,6 @@
 import type { ProjectConfig } from "./project.js";
 
-export type OutputFormat = "png" | "jpeg" | "webp" | "pdf";
+export type OutputFormat = "png" | "jpeg" | "webp" | "pdf" | "svg";
 
 /**
  * A render preset. `width`/`height` are the target OUTPUT pixel size: the
@@ -71,8 +71,8 @@ function validatePreset(name: string, p: RenderPreset): void {
   const bad = (field: string, why: string) => {
     throw new Error(`Invalid preset "${name}": ${field} ${why}.`);
   };
-  if (p.format !== undefined && !["png", "jpeg", "webp", "pdf"].includes(p.format)) {
-    bad("format", 'must be one of "png", "jpeg", "webp", "pdf"');
+  if (p.format !== undefined && !["png", "jpeg", "webp", "pdf", "svg"].includes(p.format)) {
+    bad("format", 'must be one of "png", "jpeg", "webp", "pdf", "svg"');
   }
   for (const key of ["width", "height", "scale"] as const) {
     const v = p[key];

@@ -2,7 +2,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Command } from "commander";
+import { alignElements, distributeElements, type LayoutResult } from "./core/align.js";
 import { compressImages } from "./core/compress.js";
+import { measurePath, pathToSvg, runPathOperation, type PathOperation } from "./core/pathops.js";
+import { SHAPE_TYPES, generateShape, type ShapeType } from "./core/shapes.js";
+import { optimizeSvgFiles } from "./core/svgopt.js";
+import { traceImage } from "./core/trace.js";
+import { textToOutlines } from "./core/text-outline.js";
 import { addGoogleFont } from "./core/fonts.js";
 import { listPresets } from "./core/presets.js";
 import { runPreflight } from "./core/preflight.js";
@@ -165,11 +171,12 @@ program
 
 program
   .command("render [dir]")
-  .description("Render artboard(s) to PNG, JPEG, WebP, or PDF")
+  .description("Render artboard(s) to PNG, JPEG, WebP, PDF, or SVG")
   .requiredOption("-o, --out <path>", "Output file path (a directory with --all)")
   .option("--at <artboard>", "Specific artboard ID")
   .option("--all", "Render every artboard into the --out directory as <project>-<id>.<ext>")
-  .option("--format <format>", "png | jpeg | webp | pdf (default: from file extension or preset)")
+  .option("--format <format>", "png | jpeg | webp | pdf | svg (default: from file extension or preset)")
+  .option("--svg-mode <mode>", "SVG output: auto | native | foreignobject (default auto)")
   .option("--preset <name>", "Named preset (see `hypercanvas presets`)")
   .option("--scale <number>", "Device scale factor (overrides the preset)")
   .option("--quality <1-100>", "JPEG/WebP quality")
@@ -191,8 +198,8 @@ program
     let format: OutputFormat | undefined;
     if (opts.format !== undefined) {
       const f = String(opts.format).toLowerCase() === "jpg" ? "jpeg" : String(opts.format).toLowerCase();
-      if (!["png", "jpeg", "webp", "pdf"].includes(f)) {
-        fail(`Invalid --format value: ${opts.format} (use png, jpeg, webp or pdf)`);
+      if (!["png", "jpeg", "webp", "pdf", "svg"].includes(f)) {
+        fail(`Invalid --format value: ${opts.format} (use png, jpeg, webp, pdf or svg)`);
       }
       format = f as OutputFormat;
     }
@@ -203,6 +210,7 @@ program
         artboardId: opts.at,
         all: Boolean(opts.all),
         format,
+        svgMode: opts.svgMode,
         preset: opts.preset,
         scale,
         quality,
@@ -229,6 +237,342 @@ program
         p.transparent ? "transparent" : undefined,
       ].filter(Boolean);
       console.log(`${name.padEnd(18)} ${p.description ?? parts.join(" ")}`);
+    }
+  });
+
+const readPathArg = (arg: string | undefined): string | undefined => {
+  if (arg === undefined) return undefined;
+  if (arg.startsWith("@")) {
+    const file = path.resolve(arg.slice(1));
+    if (!fs.existsSync(file)) throw new Error(`File not found: ${file}`);
+    return fs.readFileSync(file, "utf-8");
+  }
+  return arg;
+};
+
+const emitPath = async (
+  d: string,
+  bounds: { x: number; y: number; width: number; height: number },
+  opts: { out?: string; fill?: string; padding?: string; json?: boolean },
+  extra: Record<string, unknown> = {}
+): Promise<void> => {
+  if (opts.out) {
+    fs.mkdirSync(path.dirname(path.resolve(opts.out)), { recursive: true });
+    fs.writeFileSync(
+      path.resolve(opts.out),
+      pathToSvg(d, bounds, { fill: opts.fill, padding: Number(opts.padding ?? 0) })
+    );
+    console.error(`Wrote ${opts.out} (${bounds.width}×${bounds.height})`);
+  } else if (opts.json) {
+    console.log(JSON.stringify({ d, bounds, ...extra }, null, 2));
+  } else {
+    console.log(d);
+  }
+};
+
+program
+  .command("path <op> <a> [b]")
+  .description(
+    "Path operations: union | subtract | intersect | exclude (need <a> and <b>), simplify | offset | stroke | dash. " +
+      "<a>/<b> are path data, an SVG string, or @file.svg"
+  )
+  .option("--distance <px>", "offset: grow (+) or shrink (-)")
+  .option("--width <px>", "stroke: stroke width")
+  .option("--join <join>", "miter | round | bevel (offset/stroke)")
+  .option("--cap <cap>", "butt | round | square (stroke)")
+  .option("--miter-limit <n>", "Miter limit (offset/stroke)")
+  .option("--on <px>", "dash: dash length")
+  .option("--off <px>", "dash: gap length (default: same as --on)")
+  .option("--phase <px>", "dash: start offset", "0")
+  .option("--fill-rule <rule>", "nonzero | evenodd (how the INPUT is interpreted)")
+  .option("--precision <n>", "Decimal places", "3")
+  .option("-o, --out <file>", "Write a standalone SVG instead of printing path data")
+  .option("--fill <color>", "Fill color for --out", "#000")
+  .option("--padding <px>", "Padding around the shape for --out", "0")
+  .option("--json", "Print {d, bounds} as JSON")
+  .action(async (op, a, b, opts) => {
+    try {
+      const num = (v: string | undefined) => (v === undefined ? undefined : Number(v));
+      const r = await runPathOperation({
+        op: op as PathOperation,
+        a: readPathArg(a)!,
+        b: readPathArg(b),
+        distance: num(opts.distance),
+        width: num(opts.width),
+        join: opts.join,
+        cap: opts.cap,
+        miterLimit: num(opts.miterLimit),
+        on: num(opts.on),
+        off: num(opts.off),
+        phase: num(opts.phase),
+        fillRule: opts.fillRule,
+        precision: Number(opts.precision),
+      });
+      await emitPath(r.d, r.bounds, opts, r.segments !== undefined ? { segments: r.segments } : {});
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exit(1);
+    }
+  });
+
+program
+  .command("shape <type>")
+  .description(`Generate shape path data: ${SHAPE_TYPES.join(" | ")}`)
+  .option("--cx <px>", "Center x", "0")
+  .option("--cy <px>", "Center y", "0")
+  .option("--points <n>", "star: number of points")
+  .option("--outer <px>", "star: outer radius; polygon/circle: radius")
+  .option("--inner <px>", "star: inner radius")
+  .option("--sides <n>", "polygon: number of sides")
+  .option("--angle <deg>", "Rotation in degrees (star, polygon, arrow)")
+  .option("--width <px>", "rounded-rect / chamfer-rect / ellipse width")
+  .option("--height <px>", "rounded-rect / chamfer-rect / ellipse height")
+  .option("--rx <px>", "rounded-rect corner radius")
+  .option("--ry <px>", "rounded-rect vertical corner radius")
+  .option("--chamfer <px>", "chamfer-rect corner cut")
+  .option("--length <px>", "arrow: total length")
+  .option("--head-length <px>", "arrow: head length")
+  .option("--head-width <px>", "arrow: head width")
+  .option("--shaft-width <px>", "arrow: shaft width")
+  .option("--precision <n>", "Decimal places", "3")
+  .option("-o, --out <file>", "Write a standalone SVG instead of printing path data")
+  .option("--fill <color>", "Fill color for --out", "#000")
+  .option("--padding <px>", "Padding around the shape for --out", "0")
+  .option("--json", "Print {d, bounds} as JSON")
+  .action(async (type, opts) => {
+    try {
+      if (!SHAPE_TYPES.includes(type as ShapeType)) {
+        throw new Error(`Unknown shape "${type}". Available: ${SHAPE_TYPES.join(", ")}.`);
+      }
+      const num = (v: string | undefined) => (v === undefined ? undefined : Number(v));
+      const d = generateShape({
+        type: type as ShapeType,
+        cx: num(opts.cx),
+        cy: num(opts.cy),
+        points: num(opts.points),
+        outer: num(opts.outer),
+        inner: num(opts.inner),
+        sides: num(opts.sides),
+        angle: num(opts.angle),
+        width: num(opts.width),
+        height: num(opts.height),
+        rx: num(opts.rx),
+        ry: num(opts.ry),
+        chamfer: num(opts.chamfer),
+        length: num(opts.length),
+        headLength: num(opts.headLength),
+        headWidth: num(opts.headWidth),
+        shaftWidth: num(opts.shaftWidth),
+        precision: Number(opts.precision),
+      });
+      await emitPath(d, await measurePath(d, Number(opts.precision)), opts);
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exit(1);
+    }
+  });
+
+const printLayout = (r: LayoutResult, opts: { dryRun?: boolean; json?: boolean }): void => {
+  if (opts.json) {
+    console.log(JSON.stringify(r, null, 2));
+    return;
+  }
+  if (r.changes.length === 0) {
+    console.log("Nothing to move: the elements are already in place.");
+    return;
+  }
+  for (const c of r.changes) {
+    const moved = [c.dx ? `x ${c.dx > 0 ? "+" : ""}${c.dx}px` : "", c.dy ? `y ${c.dy > 0 ? "+" : ""}${c.dy}px` : ""].filter(Boolean).join(", ");
+    const style = Object.entries(c.style).map(([k, v]) => `${k}:${v}`).join("; ");
+    console.log(`${c.element}  (${moved})  ->  ${style}`);
+  }
+  const relFile = path.relative(process.cwd(), r.file);
+  console.log(opts.dryRun ? "\nDry run: no files changed." : `\nUpdated ${relFile && !relFile.startsWith("..") ? relFile : r.file}`);
+};
+
+program
+  .command("align <selectors...>")
+  .description("Align elements by rewriting their inline left/top in the HTML. Selectors are CSS selectors")
+  .option("-d, --dir <dir>", "Project directory (default: current)")
+  .option("--to <target>", "artboard | selection | first", "artboard")
+  .option("--h <align>", "Horizontal: left | center | right")
+  .option("--v <align>", "Vertical: top | middle | bottom")
+  .option("--force", "Make static elements position:relative instead of failing")
+  .option("--dry-run", "Show what would change without writing")
+  .option("--json", "Print the result as JSON")
+  .action(async (selectors: string[], opts) => {
+    try {
+      const r = await alignElements({
+        projectDir: resolveProjectDir(opts.dir),
+        selectors,
+        to: opts.to,
+        horizontal: opts.h,
+        vertical: opts.v,
+        force: Boolean(opts.force),
+        dryRun: Boolean(opts.dryRun),
+      });
+      printLayout(r, opts);
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exit(1);
+    }
+  });
+
+program
+  .command("distribute <selectors...>")
+  .description("Space elements evenly along an axis by rewriting their inline left/top in the HTML")
+  .requiredOption("--axis <axis>", "x (horizontal) or y (vertical)")
+  .option("-d, --dir <dir>", "Project directory (default: current)")
+  .option("--gap <px>", "Fixed gap between elements (default: equal gaps between the outermost ones)")
+  .option("--force", "Make static elements position:relative instead of failing")
+  .option("--dry-run", "Show what would change without writing")
+  .option("--json", "Print the result as JSON")
+  .action(async (selectors: string[], opts) => {
+    try {
+      const r = await distributeElements({
+        projectDir: resolveProjectDir(opts.dir),
+        selectors,
+        axis: opts.axis,
+        gap: opts.gap === undefined ? undefined : Number(opts.gap),
+        force: Boolean(opts.force),
+        dryRun: Boolean(opts.dryRun),
+      });
+      printLayout(r, opts);
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exit(1);
+    }
+  });
+
+program
+  .command("trace <image>")
+  .description("Trace a bitmap (PNG/JPEG/WebP/...) into a vector SVG using Potrace")
+  .requiredOption("-o, --out <file>", "Output SVG file")
+  .option("--threshold <0-255>", "Brightness cutoff (default: automatic)")
+  .option("--invert", "Trace light areas instead of dark ones")
+  .option("--despeckle <px>", "Ignore blobs up to this many px² (default 2)")
+  .option("--corner <0-1.334>", "Corner smoothness (default 1)")
+  .option("--tolerance <n>", "Curve optimization tolerance (default 0.2)")
+  .option("--color <color>", "Fill color", "#000")
+  .option("--background <color>", "Background color (default: transparent)")
+  .option("--posterize <2-8>", "Multi-level trace with this many gray levels")
+  .option("--alpha", "Trace the alpha channel (logos on transparent backgrounds)")
+  .option("--max-size <px>", "Downscale larger inputs first (default 2048)")
+  .option("--no-optimize", "Skip SVGO optimization")
+  .action(async (image, opts) => {
+    try {
+      const num = (v: string | undefined) => (v === undefined ? undefined : Number(v));
+      const r = await traceImage({
+        input: image,
+        threshold: num(opts.threshold),
+        invert: Boolean(opts.invert),
+        despeckle: num(opts.despeckle),
+        cornerThreshold: num(opts.corner),
+        curveTolerance: num(opts.tolerance),
+        color: opts.color,
+        background: opts.background,
+        posterize: num(opts.posterize),
+        alpha: Boolean(opts.alpha),
+        maxSize: num(opts.maxSize),
+        optimize: opts.optimize,
+      });
+      fs.mkdirSync(path.dirname(path.resolve(opts.out)), { recursive: true });
+      fs.writeFileSync(path.resolve(opts.out), r.svg);
+      console.log(
+        `Wrote ${opts.out} (${r.width}×${r.height}, ${r.paths} path(s), ${(Buffer.byteLength(r.svg) / 1024).toFixed(1)} KB)` +
+          (r.downscaledFrom ? ` — downscaled from ${r.downscaledFrom.width}×${r.downscaledFrom.height}` : "")
+      );
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exit(1);
+    }
+  });
+
+program
+  .command("svg-optimize <path>")
+  .description("Optimize SVG files with SVGO (keeps viewBox and IDs; in place only when smaller)")
+  .option("-o, --out-dir <dir>", "Write results here instead of replacing files")
+  .option("-r, --recursive", "Include subdirectories")
+  .option("--minify-ids", "Allow SVGO to shorten/remove IDs (may break external references)")
+  .option("--precision <n>", "Decimal places for numbers and paths", "3")
+  .option("--dry-run", "Show the savings without writing anything")
+  .option("--json", "Print the report as JSON")
+  .action((target, opts) => {
+    try {
+      const report = optimizeSvgFiles({
+        input: target,
+        outDir: opts.outDir,
+        recursive: Boolean(opts.recursive),
+        dryRun: Boolean(opts.dryRun),
+        minifyIds: Boolean(opts.minifyIds),
+        precision: Number(opts.precision),
+      });
+      if (opts.json) {
+        console.log(JSON.stringify(report, null, 2));
+        return;
+      }
+      const kb = (n: number) => `${(n / 1024).toFixed(1)} KB`;
+      const pct = (b: number, a: number) => (b === 0 ? "0%" : `${(((a - b) / b) * 100).toFixed(1)}%`);
+      for (const r of report.results) {
+        const rel = path.relative(process.cwd(), r.file);
+        const name = rel && !rel.startsWith("..") ? rel : r.file;
+        console.log(`${name}  ${kb(r.before)} -> ${kb(r.after)} (${pct(r.before, r.after)})${r.note ? `  [${r.note}]` : ""}`);
+      }
+      console.log(
+        `\n${opts.dryRun ? "Would save" : "Saved"} ${kb(report.totalSaved)} of ${kb(report.totalBefore)} (${pct(report.totalBefore, report.totalAfter)}) across ${report.results.length} file(s)`
+      );
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exit(1);
+    }
+  });
+
+program
+  .command("outline-text <text> [dir]")
+  .description("Convert text to SVG outlines (print-safe, no font dependency). Shapes Hindi/Devanagari correctly")
+  .option("--font <file>", "Font file (TTF/OTF/WOFF/WOFF2/TTC)")
+  .option("--family <name>", "Font family bundled in the project (see `fonts add`)")
+  .option("--weight <n>", "Font weight when using --family", "400")
+  .option("--italic", "Use the italic style when using --family")
+  .option("--size <px>", "Font size in px", "64")
+  .option("--fill <color>", "Fill color", "#000")
+  .option("--letter-spacing <px>", "Extra spacing after each glyph", "0")
+  .option("--x <px>", "Baseline origin x")
+  .option("--y <px>", "Baseline origin y")
+  .option("-o, --out <file>", "Write the SVG to a file instead of printing it")
+  .option("--path", "Print only the path data (d attribute)")
+  .option("--json", "Print the full result as JSON")
+  .action((text, dir, opts) => {
+    try {
+      const num = (v: string | undefined) => (v === undefined ? undefined : Number(v));
+      const result = textToOutlines({
+        text,
+        fontFile: opts.font,
+        family: opts.family,
+        weight: Number(opts.weight),
+        italic: Boolean(opts.italic),
+        projectDir: resolveProjectDir(dir),
+        size: Number(opts.size),
+        fill: opts.fill,
+        letterSpacing: Number(opts.letterSpacing),
+        x: num(opts.x),
+        y: num(opts.y),
+      });
+      for (const ch of result.missing) console.warn(`Warning: no glyph for "${ch}" (U+${ch.codePointAt(0)!.toString(16).toUpperCase()}); skipped.`);
+      if (opts.out) {
+        fs.mkdirSync(path.dirname(path.resolve(opts.out)), { recursive: true });
+        fs.writeFileSync(path.resolve(opts.out), result.svg);
+        console.error(`Wrote ${opts.out} (${Math.round(result.width)}×${Math.round(result.height)}px, ${result.glyphCount} glyphs)`);
+      } else if (opts.json) {
+        console.log(JSON.stringify(result, null, 2));
+      } else if (opts.path) {
+        console.log(result.d);
+      } else {
+        process.stdout.write(result.svg);
+      }
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exit(1);
     }
   });
 

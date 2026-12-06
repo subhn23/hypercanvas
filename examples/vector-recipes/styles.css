@@ -1,0 +1,4 @@
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: #1a1d24; display: flex; flex-wrap: wrap; gap: 24px; padding: 24px; font-family: sans-serif; }
+.artboard { display: block; width: 480px; height: 300px; background: #fff; }
+.artboard > svg { display: block; width: 100%; height: 100%; }

@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<!--
+  Vector recipes: every artboard is a single inline <svg>, so each one also exports
+  as clean, editable vector SVG:  hypercanvas render . -o out --all --format svg
+
+  GOTCHA: SVG ids are global to the whole HTML page, not per artboard. Prefix them
+  (sym-, grad-, clip-, ...) so artboards never collide. `hypercanvas check` warns about
+  duplicates and errors on <use href="#x"> / url(#x) references that point nowhere.
+-->
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Vector recipes</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+  <!-- 1. SYMBOLS: define once in <defs>, stamp many times with <use>. Color comes from fill on <use>. -->
+  <section class="artboard" data-artboard="symbols" data-width="480" data-height="300">
+    <svg viewBox="0 0 480 300" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <symbol id="sym-star" viewBox="0 0 100 100"><path d="M50 4L61.76 35.82L95.65 37.17L69.02 58.18L78.21 90.83L50 72L21.79 90.83L30.98 58.18L4.35 37.17L38.24 35.82Z"/></symbol>
+      </defs>
+      <rect width="480" height="300" fill="#f4f7fb"/>
+      <use href="#sym-star" x="30" y="60" width="120" height="120" fill="#c62828"/>
+      <use href="#sym-star" x="180" y="60" width="120" height="120" fill="#254065"/>
+      <use href="#sym-star" x="330" y="60" width="120" height="120" fill="#0a7690"/>
+      <use href="#sym-star" x="195" y="200" width="30" height="30" fill="#254065"/>
+      <use href="#sym-star" x="225" y="200" width="30" height="30" fill="#254065"/>
+      <use href="#sym-star" x="255" y="200" width="30" height="30" fill="#254065"/>
+    </svg>
+  </section>
+
+  <!-- 2. GRADIENTS: linear, radial, and a gradient used as a stroke. -->
+  <section class="artboard" data-artboard="gradients" data-width="480" data-height="300">
+    <svg viewBox="0 0 480 300" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="grad-brand" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#254065"/><stop offset="1" stop-color="#0a7690"/>
+        </linearGradient>
+        <radialGradient id="grad-glow" cx="50%" cy="50%" r="50%">
+          <stop offset="0" stop-color="#ffffff" stop-opacity="0.9"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+        </radialGradient>
+        <linearGradient id="grad-stroke" x1="0" x2="1">
+          <stop offset="0" stop-color="#c62828"/><stop offset="1" stop-color="#f4b400"/>
+        </linearGradient>
+      </defs>
+      <rect width="480" height="300" fill="url(#grad-brand)"/>
+      <circle cx="140" cy="130" r="110" fill="url(#grad-glow)"/>
+      <path d="M40 240 C 140 150, 260 330, 440 220" fill="none" stroke="url(#grad-stroke)" stroke-width="14" stroke-linecap="round"/>
+    </svg>
+  </section>
+
+  <!-- 3. CLIP-PATH & MASK: clip hard-edged to a shape; mask for soft, gradient-driven fades. -->
+  <section class="artboard" data-artboard="clip-mask" data-width="480" data-height="300">
+    <svg viewBox="0 0 480 300" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <clipPath id="clip-circle"><circle cx="130" cy="150" r="100"/></clipPath>
+        <linearGradient id="clip-fade" x1="0" x2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#000"/></linearGradient>
+        <mask id="clip-mask-fade"><rect x="250" y="50" width="200" height="200" fill="url(#clip-fade)"/></mask>
+      </defs>
+      <rect width="480" height="300" fill="#f4f7fb"/>
+      <g clip-path="url(#clip-circle)">
+        <rect x="0" y="0" width="480" height="300" fill="#254065"/>
+        <rect x="0" y="100" width="300" height="40" fill="#c62828"/>
+        <rect x="0" y="180" width="300" height="40" fill="#f4b400"/>
+      </g>
+      <rect x="250" y="50" width="200" height="200" fill="#0a7690" mask="url(#clip-mask-fade)"/>
+    </svg>
+  </section>
+
+  <!-- 4. FILTERS: drop shadow, blur and a grayscale color matrix. (Filters are rasterized in PDF output.) -->
+  <section class="artboard" data-artboard="filters" data-width="480" data-height="300">
+    <svg viewBox="0 0 480 300" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <filter id="fx-shadow" x="-20%" y="-20%" width="150%" height="150%">
+          <feDropShadow dx="6" dy="8" stdDeviation="6" flood-color="#000" flood-opacity="0.35"/>
+        </filter>
+        <filter id="fx-blur"><feGaussianBlur stdDeviation="6"/></filter>
+        <filter id="fx-gray"><feColorMatrix type="saturate" values="0"/></filter>
+      </defs>
+      <rect width="480" height="300" fill="#f4f7fb"/>
+      <rect x="30" y="70" width="120" height="120" rx="18" fill="#c62828" filter="url(#fx-shadow)"/>
+      <rect x="180" y="70" width="120" height="120" rx="18" fill="#254065" filter="url(#fx-blur)"/>
+      <rect x="330" y="70" width="120" height="120" rx="18" fill="#0a7690" filter="url(#fx-gray)"/>
+    </svg>
+  </section>
+
+  <!-- 5. PATTERNS: tile a motif as a fill (dots, diagonal stripes). -->
+  <section class="artboard" data-artboard="patterns" data-width="480" data-height="300">
+    <svg viewBox="0 0 480 300" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <pattern id="pat-dots" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="10" cy="10" r="4" fill="#254065"/></pattern>
+        <pattern id="pat-stripes" width="16" height="16" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="16" fill="#c62828"/></pattern>
+      </defs>
+      <rect width="480" height="300" fill="#f4f7fb"/>
+      <rect x="30" y="40" width="190" height="220" rx="14" fill="url(#pat-dots)"/>
+      <rect x="260" y="40" width="190" height="220" rx="14" fill="url(#pat-stripes)"/>
+    </svg>
+  </section>
+
+  <!-- 6. TEXT ON A PATH. For print-safe lettering, convert it: hypercanvas outline-text ... -->
+  <section class="artboard" data-artboard="text-on-path" data-width="480" data-height="300">
+    <svg viewBox="0 0 480 300" xmlns="http://www.w3.org/2000/svg">
+      <defs><path id="top-curve" d="M40 210 C 140 60, 340 60, 440 210"/></defs>
+      <rect width="480" height="300" fill="#254065"/>
+      <path d="M40 210 C 140 60, 340 60, 440 210" fill="none" stroke="#0a7690" stroke-width="2" stroke-dasharray="6 6"/>
+      <text font-family="sans-serif" font-size="30" font-weight="700" fill="#fff" letter-spacing="2">
+        <textPath href="#top-curve" startOffset="50%" text-anchor="middle">Care that curves with you</textPath>
+      </text>
+    </svg>
+  </section>
+
+</body>
+</html>

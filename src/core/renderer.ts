@@ -3,7 +3,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { type BrowserContext, type CDPSession, chromium, type Locator, type Page } from "playwright";
 import { type OutputFormat, resolvePreset } from "./presets.js";
-import { type ArtboardInfo, loadProjectConfig, parseArtboardsFromHtml } from "./project.js";
+import { type SvgExportMode, exportSvg } from "./svg-export.js";
+import { type ArtboardInfo, DEFAULT_VIEWPORT, loadProjectConfig, parseArtboardsFromHtml } from "./project.js";
 
 export interface RenderOptions {
   projectDir: string;
@@ -21,6 +22,8 @@ export interface RenderOptions {
   preset?: string;
   /** Render every artboard into the directory `outPath` as `<project>-<id>.<ext>`. */
   all?: boolean;
+  /** SVG output only: native (inline <svg>), foreignobject (HTML wrapper) or auto. */
+  svgMode?: SvgExportMode;
   onWarning?: (message: string) => void;
 }
 
@@ -47,6 +50,21 @@ export async function renderProject(opts: RenderOptions): Promise<string[]> {
   // Precedence: explicit option > file extension > preset > png
   const format: OutputFormat =
     opts.format ?? inferFormat(opts.outPath) ?? preset?.format ?? "png";
+
+  if (format === "svg") {
+    if (opts.quality !== undefined || opts.transparent || opts.scale !== undefined) {
+      warn("quality, transparent and scale are ignored for SVG output (it is resolution-independent).");
+    }
+    const exported = await exportSvg({
+      projectDir: opts.projectDir,
+      outPath: opts.outPath,
+      artboardId: opts.artboardId,
+      all: opts.all,
+      mode: opts.svgMode,
+      onWarning: warn,
+    });
+    return exported.map((f) => f.file);
+  }
 
   const quality = opts.quality ?? preset?.quality;
   if (quality !== undefined) {
@@ -112,7 +130,7 @@ export async function renderProject(opts: RenderOptions): Promise<string[]> {
     const key = format === "pdf" ? 1 : scale;
     const existing = handles.get(key);
     if (existing) return existing;
-    const context = await browser.newContext({ deviceScaleFactor: key });
+    const context = await browser.newContext({ deviceScaleFactor: key, viewport: { ...DEFAULT_VIEWPORT } });
     const page = await context.newPage();
     await page.goto(pathToFileURL(entryPath).href, { waitUntil: "networkidle" });
     await page.evaluate(() => document.fonts.ready);
@@ -333,5 +351,6 @@ function inferFormat(outPath: string): OutputFormat | undefined {
   if (ext === "webp") return "webp";
   if (ext === "pdf") return "pdf";
   if (ext === "png") return "png";
+  if (ext === "svg") return "svg";
   return undefined;
 }

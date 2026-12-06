@@ -15,9 +15,10 @@ Hypercanvas is a 100% local, offline-capable replacement for Photoshop, Illustra
 - **Plain-Text Source of Truth:** Projects live as `index.html`, `styles.css`, `hypercanvas.json`, and `assets/`.
 - **Multi-Artboard Support:** Define one or many artboards in a single document using `class="artboard"`, `data-artboard="<id>"`, `data-width="<px>"`, `data-height="<px>"`.
 - **High-Res Export:** Render to **PNG**, **JPEG**, **WebP**, or **PDF** (one PDF per artboard) with configurable `--scale` (e.g., `--scale 2` for retina or print).
-- **Mandatory MCP Server (`hypercanvas mcp`):** Stdio MCP server exposing `list_artboards`, `check_project`, `snapshot_artboard`, `render_output`, `add_font`, `preflight`, `list_presets`, and `compress_images`.
+- **Mandatory MCP Server (`hypercanvas mcp`):** Stdio MCP server exposing `list_artboards`, `check_project`, `snapshot_artboard`, `render_output`, `add_font`, `preflight`, `list_presets`, `compress_images`, `optimize_svg`, `text_to_outlines`, `path_operation`, `generate_shape`, `trace_image`, `align_elements`, and `distribute_elements`.
 - **Local Web Studio UI (`hypercanvas preview`):** Pan/zoom canvas viewer with live WebSocket hot-reload on file save.
 - **Presets & Batch Export:** `render --preset instagram-post`, `--all` for every artboard, `--quality`, `--transparent`, plus `compress` to optimize images.
+- **Vector Tools:** text-to-outlines (Hindi-aware), path boolean ops / offset / stroke / dash, shape generators, bitmap tracing, SVG optimize, SVG export, and align/distribute — see [Vector Recipes](./docs/VECTOR-RECIPES.md).
 - **Local Fonts (`hypercanvas fonts add`):** Bundle any Google Font into the project for offline, repeatable renders — including Hindi/Devanagari fonts like Mukta.
 - **Preflight (`hypercanvas preflight`):** Browser-based quality checks — image resolution/DPI, missing fonts, Devanagari font coverage, text contrast, overflow, clipped text, and safe-area margins.
 - **Project Validation (`hypercanvas check`):** Verifies artboards and catches broken local asset references before rendering.
@@ -70,9 +71,16 @@ hypercanvas render my-post -o out.pdf
 | :--- | :--- |
 | `hypercanvas init [dir]` | Scaffold a new project (`index.html`, `styles.css`, `hypercanvas.json`, `assets/`) |
 | `hypercanvas check [dir]` | Validate artboards and local asset references |
+| `hypercanvas outline-text <text> [dir]` | Text → SVG outlines with correct Hindi shaping (`--font <file>` or `--family <name>`, `--size`, `--fill`, `-o`) |
+| `hypercanvas path <op> <a> [b]` | `union`/`subtract`/`intersect`/`exclude`/`simplify`/`offset`/`stroke`/`dash` on path data or `@file.svg` |
+| `hypercanvas shape <type>` | Generate `star`, `polygon`, `rounded-rect`, `chamfer-rect`, `arrow`, `circle`, `ellipse` |
+| `hypercanvas trace <image> -o <svg>` | Bitmap → vector (Potrace): `--threshold`, `--invert`, `--posterize`, `--alpha`, `--despeckle` |
+| `hypercanvas svg-optimize <path>` | Optimize SVGs with SVGO (`-r`, `--dry-run`, `--minify-ids`) |
+| `hypercanvas align <selectors...>` | Align elements to the artboard/selection/first by rewriting inline positions (`--h`, `--v`, `--to`, `--dry-run`) |
+| `hypercanvas distribute <selectors...>` | Even spacing along `--axis` x or y (`--gap`) |
 | `hypercanvas preflight [dir]` | Quality checks in a real browser (`--scale <n>`, `--json`, `--strict`). Exits 1 on errors (or any issue with `--strict`) |
 | `hypercanvas snapshot [dir]` | Render PNG snapshot(s) to `.hypercanvas/snapshot.png` |
-| `hypercanvas render [dir] -o <out>` | Render artboard(s) to PNG, JPEG, WebP, or PDF (`--at <id>`, `--all`, `--format`, `--preset <name>`, `--scale <n>`, `--quality <1-100>`, `--transparent`) |
+| `hypercanvas render [dir] -o <out>` | Render artboard(s) to PNG, JPEG, WebP, PDF, or SVG (`--svg-mode`, `--at <id>`, `--all`, `--format`, `--preset <name>`, `--scale <n>`, `--quality <1-100>`, `--transparent`) |
 | `hypercanvas presets [dir]` | List built-in and project render presets |
 | `hypercanvas compress <path>` | Optimize PNG/JPEG/WebP (`--quality`, `--lossy`, `--recursive`, `--out-dir`, `--dry-run`, `--json`) |
 | `hypercanvas fonts add <family> [dir]` | Download a Google Font into `assets/fonts/`, write `fonts.css`, and link it in the entry HTML (`--weights 400,700`, `--italic`) |
@@ -100,9 +108,15 @@ Add `hypercanvas` to your agent's MCP configuration (e.g., `~/.gemini/config/mcp
 - `list_artboards` — List all artboards and their dimensions
 - `check_project` — Validate project for missing assets or errors
 - `snapshot_artboard` — Render a PNG snapshot for visual inspection
-- `render_output` — Render final PNG, JPEG, WebP, or PDF (presets, quality, transparency, `all`)
+- `render_output` — Render final PNG, JPEG, WebP, PDF, or SVG (presets, quality, transparency, `all`, `svgMode`)
 - `list_presets` — List render presets
 - `compress_images` — Optimize PNG/JPEG/WebP and report savings
+- `optimize_svg` — Optimize SVG files with SVGO
+- `text_to_outlines` — Convert text to SVG outlines (Hindi/Devanagari shaping)
+- `path_operation` — Boolean ops, offset, stroke-to-path, dash, simplify
+- `generate_shape` — Star, polygon, rounded/chamfered rect, arrow, circle, ellipse
+- `trace_image` — Bitmap → vector SVG
+- `align_elements` / `distribute_elements` — Rewrite positions in the HTML source
 - `preflight` — Run browser-based quality checks and return a JSON report
 - `add_font` — Download a Google Font into the project (`family`, `weights`, `italic`)
 
@@ -123,6 +137,37 @@ This downloads the font files into `assets/fonts/` (one per weight and subset, e
 ```
 
 Hindi renders correctly in PNG, WebP, and PDF output. Without a bundled font, Devanagari falls back to system fonts, which depends on the machine. Other Devanagari families work the same way, e.g. `"Noto Sans Devanagari"`.
+
+---
+
+## Vector Tools
+
+See **[docs/VECTOR-RECIPES.md](./docs/VECTOR-RECIPES.md)** for SVG recipes and a runnable example ([`examples/vector-recipes`](./examples/vector-recipes)).
+
+```bash
+# Text -> outlines (print-safe logos; Hindi conjuncts shaped correctly)
+hypercanvas outline-text "क्षत्रिय ज्ञान" --family Mukta --size 72 -o title.svg
+
+# Shapes and path operations (results render correctly under nonzero AND evenodd)
+hypercanvas shape star --points 5 --outer 100 --inner 42 -o star.svg
+hypercanvas shape circle --outer 60 -o hole.svg
+hypercanvas path subtract @star.svg @hole.svg -o star-cut.svg
+hypercanvas path offset @star.svg --distance 12 -o star-grown.svg
+hypercanvas path stroke "M10 10 C 80 10 80 110 150 110" --width 14 --cap round
+
+# Bitmap -> vector, and optimize SVGs
+hypercanvas trace logo.png -o logo.svg --threshold 128
+hypercanvas svg-optimize assets -r --dry-run
+
+# Export an artboard as SVG (native vector if it is a single inline <svg>, else <foreignObject>)
+hypercanvas render my-post -o out.svg
+
+# Edit layout in the source: align / distribute (elements must be positioned)
+hypercanvas align "#badge" --h center --v middle -d my-post
+hypercanvas distribute ".card" --axis x -d my-post
+```
+
+`check` also validates SVG references: `<use href="#id">` and `url(#id)` that point nowhere are errors, and duplicate ids warn.
 
 ---
 

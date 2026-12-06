@@ -2,6 +2,14 @@ import fs from "node:fs";
 import path from "node:path";
 import type { RenderPreset } from "./presets.js";
 
+/**
+ * The browser viewport every command lays the page out in. It is Playwright's default,
+ * which is what `render` uses, so measurements (preflight, align) and exports (svg)
+ * always see exactly the layout that gets rendered. (Layout can depend on viewport
+ * width, e.g. flex-wrap bodies, so this must be shared.)
+ */
+export const DEFAULT_VIEWPORT = { width: 1280, height: 720 } as const;
+
 export interface ArtboardInfo {
   id: string;
   width: number;
@@ -49,7 +57,13 @@ export function loadProjectConfig(projectDir: string): ProjectConfig {
   return JSON.parse(fs.readFileSync(configPath, "utf-8")) as ProjectConfig;
 }
 
-export function parseArtboardsFromHtml(html: string): ArtboardInfo[] {
+/** Remove HTML comments so commented-out markup is never treated as real. */
+export function stripHtmlComments(html: string): string {
+  return html.replace(/<!--[\s\S]*?-->/g, "");
+}
+
+export function parseArtboardsFromHtml(rawHtml: string): ArtboardInfo[] {
+  const html = stripHtmlComments(rawHtml);
   const artboards: ArtboardInfo[] = [];
   const regex =
     /<[a-z0-9-]+\b[^>]*\bclass\s*=\s*(?:"[^"]*\bartboard\b[^"]*"|'[^']*\bartboard\b[^']*')[^>]*>/gi;
@@ -175,7 +189,7 @@ export function checkProject(projectDir: string): {
     return { ok: false, artboards: [], issues };
   }
 
-  const html = fs.readFileSync(entryPath, "utf-8");
+  const html = stripHtmlComments(fs.readFileSync(entryPath, "utf-8"));
   const artboards = parseArtboardsFromHtml(html);
 
   if (artboards.length === 0) {
@@ -256,6 +270,33 @@ export function checkProject(projectDir: string): {
         );
       }
     }
+  }
+
+  // Check same-document SVG references: <use href="#id"> and url(#id) (fill, clip-path, mask, filter, ...)
+  const ids = new Map<string, number>();
+  for (const m of html.matchAll(/<[a-z0-9:-]+\b[^>]*?\sid\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)) {
+    const id = m[1] ?? m[2];
+    ids.set(id, (ids.get(id) ?? 0) + 1);
+  }
+  for (const [id, count] of ids) {
+    if (count > 1 && id) {
+      issues.push({
+        level: "warning",
+        message: `Duplicate id "${id}" (${count} elements): SVG references like #${id} resolve to the first one only.`,
+      });
+    }
+  }
+  const reported = new Set<string>();
+  const missingRef = (id: string, how: string) => {
+    if (!id || ids.has(id) || reported.has(`${how}:${id}`)) return;
+    reported.add(`${how}:${id}`);
+    issues.push({ level: "error", message: `Broken SVG reference: ${how} points to #${id}, but no element has id="${id}".` });
+  };
+  for (const m of html.matchAll(/<use\b[^>]*?\s(?:xlink:)?href\s*=\s*(?:"#([^"]*)"|'#([^']*)')/gi)) {
+    missingRef(m[1] ?? m[2], "<use>");
+  }
+  for (const m of html.matchAll(/url\(\s*["']?#([^)"'\s]+)["']?\s*\)/gi)) {
+    missingRef(m[1], "url(#…)");
   }
 
   // Check inline <style> blocks
