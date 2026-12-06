@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Command } from "commander";
+import { addGoogleFont } from "./core/fonts.js";
 import { checkProject, resolveProjectDir } from "./core/project.js";
 import { renderProject } from "./core/renderer.js";
 import { startMcpServer } from "./mcp/server.js";
@@ -138,6 +139,37 @@ program
       scale,
     });
     console.log("Rendered:", files);
+  });
+
+const fontsCmd = program.command("fonts").description("Manage local project fonts");
+
+fontsCmd
+  .command("add <family> [dir]")
+  .description('Download a Google Font into the project (e.g. fonts add "Mukta" --weights 400,700)')
+  .option("-w, --weights <list>", "Comma-separated weights", "400,700")
+  .option("--italic", "Also download italic styles")
+  .action(async (family, dir, opts) => {
+    const targetDir = resolveProjectDir(dir);
+    const weights = String(opts.weights)
+      .split(",")
+      .map((w) => Number(w.trim()))
+    try {
+      const result = await addGoogleFont({
+        projectDir: targetDir,
+        family,
+        weights,
+        italic: Boolean(opts.italic),
+      });
+      console.log(`Added "${result.family}":`);
+      for (const f of result.files) console.log(`  ${f}`);
+      console.log(`Wrote ${result.cssFile}${result.linkedInEntry ? " (linked in entry HTML)" : ""}`);
+      if (!result.linkedInEntry) {
+        console.log(`Add <link rel="stylesheet" href="${result.cssFile}"> to your HTML <head>.`);
+      }
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exit(1);
+    }
   });
 
 program
