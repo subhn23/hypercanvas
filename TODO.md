@@ -55,13 +55,13 @@ Goal: `hypercanvas check` catches print/quality problems before render.
 - [x] **3.8 Reusable symbols** (`<use>`) + docs/examples for gradients, masks, clip-paths, filters (`docs/VECTOR-RECIPES.md`, `examples/vector-recipes`, `check` validates `<use>`/`url(#id)`)
 
 ## Phase 4 — Raster tools (GIMP/Photoshop-style) *(v5)*
-- [ ] **4.1 `crop` / `rotate` / `flip`** (Sharp)
-- [ ] **4.2 `grade`** — exposure, contrast, saturation, sharpen, LUT *(v5)*
-- [ ] **4.3 `cutout`** — local background removal *(v5)*
-- [ ] **4.4 `resize-all`** — one master → 1:1, 4:5, 9:16, 16:9 *(v5)*
+- [x] **4.1 `crop` / `rotate` / `flip`** (Sharp; rect/aspect/size, EXIF-aware) *(MCP)*
+- [x] **4.2 `grade`** — exposure (linear light), contrast, saturation, temperature, tint, sharpen, `.cube` LUT, presets *(MCP)*
+- [x] **4.3 `cutout`** — local background removal via hyperframes CLI *(MCP)*
+- [x] **4.4 `resize-all`** — one master → 1:1, 4:5, 9:16, 16:9, 6 strategies *(MCP)*
 - [ ] **4.5 CSS/SVG filter presets** (duotone, noise, blur, vignette)
 - [ ] **4.6 Upscale** via local ONNX/CoreML model
-- [ ] **4.7 Face-aware crop**
+- [x] **4.7 Face-aware crop** (Apple Vision, offline; `--focus faces`, `faces`) *(MCP)*
 
 ## Phase 5 — Layout & print (Affinity/InDesign-style) *(v2, v4)*
 - [ ] **5.1 Bleed, crop marks, safe-area overlays** in PDF + studio *(v4)*

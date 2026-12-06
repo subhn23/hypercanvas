@@ -4,6 +4,11 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { alignElements, distributeElements } from "../core/align.js";
+import { cropImage, flipImage, parseFocus, rotateImage } from "../core/image.js";
+import { gradeImage } from "../core/grade.js";
+import { resizeAll } from "../core/resize.js";
+import { cutoutImage } from "../core/cutout.js";
+import { detectFaces, focusOnFaces } from "../core/faces.js";
 import { compressImages } from "../core/compress.js";
 import { measurePath, runPathOperation } from "../core/pathops.js";
 import { SHAPE_TYPES, generateShape } from "../core/shapes.js";
@@ -360,6 +365,89 @@ export async function startMcpServer(defaultProjectDir?: string): Promise<void> 
         };
       }
     }
+  );
+
+  const wrap = (fn: () => Promise<unknown>) => async () => {
+    try {
+      return { content: [{ type: "text" as const, text: JSON.stringify(await fn(), null, 2) }] };
+    } catch (err) {
+      return { isError: true, content: [{ type: "text" as const, text: err instanceof Error ? err.message : String(err) }] };
+    }
+  };
+
+  server.tool(
+    "crop_image",
+    "Crop an image by pixel rectangle, aspect ratio or size; focus can be 'x,y' fractions or 'faces' (macOS)",
+    {
+      image: z.string(), output: z.string().optional(),
+      rect: z.object({ x: z.number().int(), y: z.number().int(), width: z.number().int(), height: z.number().int() }).optional(),
+      aspect: z.string().optional().describe("e.g. 4:5"),
+      size: z.object({ width: z.number().int(), height: z.number().int() }).optional(),
+      focus: z.string().optional().describe("'0.5,0.3' or 'faces'"),
+      quality: z.number().int().min(1).max(100).optional(),
+    },
+    ({ image, output, rect, aspect, size, focus, quality }) =>
+      wrap(async () => {
+        const f = focus === "faces" ? (await focusOnFaces(image)).focus : focus ? parseFocus(focus) : undefined;
+        const spec = rect ? { rect } : size ? { size, focus: f } : aspect ? { aspect, focus: f } : undefined;
+        if (!spec) throw new Error("Provide rect, aspect or size.");
+        return cropImage(image, spec, output, { quality });
+      })()
+  );
+
+  server.tool(
+    "rotate_image", "Rotate an image by any angle (clockwise degrees)",
+    { image: z.string(), degrees: z.number(), output: z.string().optional(), background: z.string().optional() },
+    ({ image, degrees, output, background }) => wrap(() => rotateImage(image, degrees, output, { background }))()
+  );
+
+  server.tool(
+    "flip_image", "Mirror an image horizontally and/or vertically",
+    { image: z.string(), horizontal: z.boolean().optional(), vertical: z.boolean().optional(), output: z.string().optional() },
+    ({ image, horizontal, vertical, output }) => wrap(() => flipImage(image, { horizontal, vertical }, output))()
+  );
+
+  server.tool(
+    "grade_image", "Color grade an image: preset, exposure, contrast, saturation, temperature, tint, sharpen, .cube LUT",
+    {
+      image: z.string(), output: z.string().optional(), preset: z.string().optional(),
+      exposure: z.number().optional(), contrast: z.number().optional(), saturation: z.number().optional(),
+      temperature: z.number().optional(), tint: z.number().optional(), sharpen: z.number().optional(),
+      lut: z.string().optional(), lutStrength: z.number().optional(), quality: z.number().int().optional(),
+    },
+    ({ image, output, quality, ...g }) => wrap(() => gradeImage(image, g, output, { quality }))()
+  );
+
+  server.tool(
+    "resize_all", "One master image -> every social ratio (default 1:1, 4:5, 9:16, 16:9) with smart cropping",
+    {
+      image: z.string(), outDir: z.string().optional(), ratios: z.array(z.string()).optional(),
+      size: z.number().int().optional(), strategy: z.enum(["attention", "entropy", "center", "focus", "blur", "contain"]).optional(),
+      focus: z.string().optional().describe("'0.5,0.3' or 'faces'"), background: z.string().optional(),
+      format: z.enum(["png", "jpg", "webp"]).optional(), quality: z.number().int().optional(),
+    },
+    ({ image, outDir, focus, ...rest }) =>
+      wrap(async () => {
+        const warnings: string[] = [];
+        const results = await resizeAll({
+          input: image, outDir: outDir ?? path.dirname(path.resolve(image)), ...rest,
+          focus: focus === "faces" ? "faces" : focus ? parseFocus(focus) : undefined,
+          onWarning: (m) => warnings.push(m),
+        });
+        return { results, warnings };
+      })()
+  );
+
+  server.tool(
+    "cutout_image", "Remove an image background locally (offline) -> transparent PNG",
+    { image: z.string(), output: z.string().optional() },
+    ({ image, output }) => wrap(() => cutoutImage(image, output))()
+  );
+
+  server.tool(
+    "detect_faces", "Detect faces (macOS Vision, offline); boxes are fractions of the image",
+    { image: z.string() },
+    ({ image }) => wrap(() => detectFaces(image))()
   );
 
   server.tool(

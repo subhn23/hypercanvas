@@ -3,6 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { Command } from "commander";
 import { alignElements, distributeElements, type LayoutResult } from "./core/align.js";
+import { cropImage, flipImage, parseFocus, rotateImage } from "./core/image.js";
+import { gradeImage } from "./core/grade.js";
+import { resizeAll } from "./core/resize.js";
+import { cutoutImage } from "./core/cutout.js";
+import { detectFaces, focusOnFaces } from "./core/faces.js";
 import { compressImages } from "./core/compress.js";
 import { measurePath, pathToSvg, runPathOperation, type PathOperation } from "./core/pathops.js";
 import { SHAPE_TYPES, generateShape, type ShapeType } from "./core/shapes.js";
@@ -649,6 +654,142 @@ fontsCmd
       console.error(err instanceof Error ? err.message : String(err));
       process.exit(1);
     }
+  });
+
+
+const fail = (err: unknown): never => {
+  console.error(err instanceof Error ? err.message : String(err));
+  process.exit(1);
+};
+const num = (v: unknown): number | undefined => (v === undefined ? undefined : Number(v));
+
+program
+  .command("crop <image>")
+  .description("Crop by rectangle (--rect x,y,w,h), aspect ratio (--aspect 4:5) or size (--size WxH); aim with --focus x,y or --focus faces")
+  .option("--rect <x,y,w,h>", "Pixel rectangle")
+  .option("--aspect <w:h>", "Largest crop with this aspect ratio")
+  .option("--size <WxH>", "Exact pixel size")
+  .option("--focus <x,y|faces>", "Focal point as fractions, or 'faces' (macOS Vision)")
+  .option("-o, --out <file>", "Output file")
+  .option("-q, --quality <1-100>", "JPEG/WebP quality")
+  .action(async (image, o) => {
+    try {
+      let focus;
+      if (o.focus === "faces") focus = (await focusOnFaces(image, (m) => console.error(m))).focus;
+      else if (o.focus) focus = parseFocus(o.focus);
+      let spec;
+      if (o.rect) {
+        const [x, y, width, height] = o.rect.split(",").map(Number);
+        spec = { rect: { x, y, width, height } };
+      } else if (o.size) {
+        const [width, height] = o.size.toLowerCase().split("x").map(Number);
+        spec = { size: { width, height }, focus };
+      } else if (o.aspect) spec = { aspect: o.aspect, focus };
+      else throw new Error("Choose one of --rect, --aspect or --size.");
+      const r = await cropImage(image, spec, o.out, { quality: num(o.quality) });
+      console.log(`${r.output}  ${r.width}×${r.height}  (from ${r.rect.x},${r.rect.y})`);
+    } catch (err) { fail(err); }
+  });
+
+program
+  .command("rotate <image> <degrees>")
+  .description("Rotate by any angle (clockwise)")
+  .option("--background <color>", "Fill for exposed corners (default transparent; white for JPEG)")
+  .option("-o, --out <file>", "Output file")
+  .action(async (image, degrees, o) => {
+    try {
+      const r = await rotateImage(image, Number(degrees), o.out, { background: o.background });
+      console.log(`${r.output}  ${r.width}×${r.height}`);
+    } catch (err) { fail(err); }
+  });
+
+program
+  .command("flip <image>")
+  .description("Mirror horizontally and/or vertically")
+  .option("--horizontal", "Left-right")
+  .option("--vertical", "Top-bottom")
+  .option("-o, --out <file>", "Output file")
+  .action(async (image, o) => {
+    try {
+      const r = await flipImage(image, { horizontal: o.horizontal, vertical: o.vertical }, o.out);
+      console.log(`${r.output}  ${r.width}×${r.height}`);
+    } catch (err) { fail(err); }
+  });
+
+program
+  .command("grade <image>")
+  .description("Color grade: exposure, contrast, saturation, temperature, tint, sharpen, .cube LUT, or --preset (warm|cool|vivid|cinematic|faded|bw)")
+  .option("--preset <name>")
+  .option("--exposure <stops>", "-5..5")
+  .option("--contrast <n>", "-100..100")
+  .option("--saturation <n>", "-100..100")
+  .option("--temperature <n>", "-100 cool .. 100 warm")
+  .option("--tint <n>", "-100 green .. 100 magenta")
+  .option("--sharpen <n>", "0..100")
+  .option("--lut <file.cube>")
+  .option("--lut-strength <0-1>")
+  .option("-o, --out <file>", "Output file")
+  .option("-q, --quality <1-100>")
+  .action(async (image, o) => {
+    try {
+      const r = await gradeImage(
+        image,
+        { preset: o.preset, exposure: num(o.exposure), contrast: num(o.contrast), saturation: num(o.saturation), temperature: num(o.temperature), tint: num(o.tint), sharpen: num(o.sharpen), lut: o.lut, lutStrength: num(o.lutStrength) },
+        o.out,
+        { quality: num(o.quality) }
+      );
+      console.log(`${r.output}  ${r.width}×${r.height}`);
+    } catch (err) { fail(err); }
+  });
+
+program
+  .command("resize-all <image>")
+  .description("One master image -> every social ratio (default 1:1, 4:5, 9:16, 16:9)")
+  .option("--ratios <list>", "Comma-separated, e.g. 1:1,4:5,9:16")
+  .option("--size <px>", "Shorter side in px (default 1080)")
+  .option("--strategy <s>", "attention|entropy|center|focus|blur|contain")
+  .option("--focus <x,y|faces>", "Focal point or 'faces'")
+  .option("--background <color>", "Padding color for contain")
+  .option("--format <png|jpg|webp>")
+  .option("-q, --quality <1-100>")
+  .option("-d, --out-dir <dir>", "Output directory (default: next to the image)")
+  .action(async (image, o) => {
+    try {
+      const results = await resizeAll({
+        input: image,
+        outDir: o.outDir ?? path.dirname(path.resolve(image)),
+        ratios: o.ratios?.split(",").map((x: string) => x.trim()),
+        size: num(o.size),
+        strategy: o.strategy,
+        focus: o.focus === "faces" ? "faces" : o.focus ? parseFocus(o.focus) : undefined,
+        background: o.background,
+        format: o.format,
+        quality: num(o.quality),
+        onWarning: (m) => console.error(`warning: ${m}`),
+        onStatus: (m) => console.error(m),
+      });
+      for (const r of results) console.log(`${r.ratio.padEnd(5)} ${r.width}×${r.height}  ${r.output}`);
+    } catch (err) { fail(err); }
+  });
+
+program
+  .command("cutout <image>")
+  .description("Remove the background locally (offline AI model via the hyperframes CLI) -> transparent PNG")
+  .option("-o, --out <file.png>", "Output file")
+  .action(async (image, o) => {
+    try {
+      const r = await cutoutImage(image, o.out);
+      console.log(`${r.output}  ${r.width}×${r.height}`);
+    } catch (err) { fail(err); }
+  });
+
+program
+  .command("faces <image>")
+  .description("Detect faces (macOS Vision, offline) and print their boxes as fractions of the image")
+  .action(async (image) => {
+    try {
+      console.log(JSON.stringify(await detectFaces(image, (m) => console.error(m)), null, 2));
+    } catch (err) { fail(err); }
   });
 
 program
