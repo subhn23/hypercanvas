@@ -1,0 +1,1 @@
+{ "name": "badge", "kind": "component", "description": "Pill badge (e.g. NEW, 24×7). Change the text and the --badge-bg variable.", "files": ["badge.html", "badge.css"] }

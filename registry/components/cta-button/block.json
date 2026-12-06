@@ -1,0 +1,1 @@
+{ "name": "cta-button", "kind": "component", "description": "Rounded call-to-action button. Change the label; recolor with --cta-bg.", "files": ["cta-button.html", "cta-button.css"] }

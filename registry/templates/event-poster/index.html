@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Event poster</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #1a1d24; }
+  .artboard { position: relative; width: 794px; height: 1123px; background: #f4f7fb; color: #254065; font-family: Helvetica, Arial, sans-serif; overflow: hidden; }
+  .band { position: absolute; left: 0; top: 0; right: 0; height: 420px; background: #254065; }
+  .band::after { content: ""; position: absolute; left: 0; right: 0; bottom: -40px; height: 80px; background: #0a7690; transform: skewY(-3deg); }
+  h1 { position: absolute; left: 64px; right: 64px; top: 120px; color: #fff; font-size: 72px; line-height: 1.1; }
+  .when { position: absolute; left: 64px; top: 520px; font-size: 44px; font-weight: 700; }
+  .where { position: absolute; left: 64px; top: 590px; font-size: 30px; color: #0a7690; }
+  .details { position: absolute; left: 64px; right: 64px; top: 680px; font-size: 26px; line-height: 1.5; }
+  .foot { position: absolute; left: 64px; right: 64px; bottom: 56px; font-size: 22px; color: #c62828; font-weight: 700; }
+</style>
+</head>
+<body>
+<div class="artboard" data-artboard="poster" data-width="794" data-height="1123">
+  <div class="band"></div>
+  <h1>{{title}}</h1>
+  <p class="when">{{date}}</p>
+  <p class="where">{{venue}}</p>
+  <p class="details">{{details}}</p>
+  <p class="foot">Prathmesh Hospital · 24×7 Emergency</p>
+</div>
+</body>
+</html>

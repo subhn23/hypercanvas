@@ -15,11 +15,12 @@ Hypercanvas is a 100% local, offline-capable replacement for Photoshop, Illustra
 - **Plain-Text Source of Truth:** Projects live as `index.html`, `styles.css`, `hypercanvas.json`, and `assets/`.
 - **Multi-Artboard Support:** Define one or many artboards in a single document using `class="artboard"`, `data-artboard="<id>"`, `data-width="<px>"`, `data-height="<px>"`.
 - **High-Res Export:** Render to **PNG**, **JPEG**, **WebP**, or **PDF** (one PDF per artboard) with configurable `--scale` (e.g., `--scale 2` for retina or print).
-- **Mandatory MCP Server (`hypercanvas mcp`):** Stdio MCP server exposing `list_artboards`, `check_project`, `snapshot_artboard`, `render_output`, `add_font`, `preflight`, `list_presets`, `compress_images`, `optimize_svg`, `text_to_outlines`, `path_operation`, `generate_shape`, `trace_image`, `align_elements`, and `distribute_elements`, `crop_image`, `rotate_image`, `flip_image`, `grade_image`, `resize_all`, `cutout_image`, `detect_faces`, `generate_filter`, and `upscale_image`.
+- **Mandatory MCP Server (`hypercanvas mcp`):** Stdio MCP server exposing `list_artboards`, `check_project`, `snapshot_artboard`, `render_output`, `add_font`, `preflight`, `list_presets`, `compress_images`, `optimize_svg`, `text_to_outlines`, `path_operation`, `generate_shape`, `trace_image`, `align_elements`, and `distribute_elements`, `crop_image`, `rotate_image`, `flip_image`, `grade_image`, `resize_all`, `cutout_image`, `detect_faces`, `generate_filter`, `upscale_image`, `generate_qr`, `generate_barcode`, `batch_render`, `list_swatches`, `check_swatches`, `sync_swatches`, `sync_text_styles`, `check_text_styles`, `check_grid`, `list_blocks`, `add_block`, `build_document`, and `convert_pdf_cmyk`.
 - **Local Web Studio UI (`hypercanvas preview`):** Pan/zoom canvas viewer with live WebSocket hot-reload on file save.
 - **Presets & Batch Export:** `render --preset instagram-post`, `--all` for every artboard, `--quality`, `--transparent`, plus `compress` to optimize images.
 - **Vector Tools:** text-to-outlines (Hindi-aware), path boolean ops / offset / stroke / dash, shape generators, bitmap tracing, SVG optimize, SVG export, and align/distribute — see [Vector Recipes](./docs/VECTOR-RECIPES.md).
 - **Raster Tools:** crop (rect/aspect/size/face-aware), rotate, flip, color grade (+ `.cube` LUTs), `resize-all` for every social ratio, offline background removal and face detection — see [Raster tools](#raster-tools).
+- **Print & Layout:** bleed + crop marks, CMYK / PDF/X export, brand swatches, text styles, column & baseline grids, QR/barcodes, multi-page documents, data-driven `batch`, and a template/component catalog — see [Print & layout](#print--layout).
 - **Local Fonts (`hypercanvas fonts add`):** Bundle any Google Font into the project for offline, repeatable renders — including Hindi/Devanagari fonts like Mukta.
 - **Preflight (`hypercanvas preflight`):** Browser-based quality checks — image resolution/DPI, missing fonts, Devanagari font coverage, text contrast, overflow, clipped text, and safe-area margins.
 - **Project Validation (`hypercanvas check`):** Verifies artboards and catches broken local asset references before rendering.
@@ -199,6 +200,52 @@ hypercanvas filter vignette --amount 0.6
 `upscale` downloads a 54 MB model once to `~/.cache/hypercanvas/models` (checksum-verified), then runs fully offline on the CPU (about 1.4 s per 112 px tile, so a 640×640 result takes ~30 s; CoreML was measured 4× slower). In a test it landed at RMSE 3.3 against the original vs 7.8 for Lanczos. Filter snippets use unique ids (`--id`), because SVG ids are global to the page.
 
 `resize-all` strategies: `attention` (default), `entropy`, `center`, `focus`, `blur` (whole photo on a blurred copy) and `contain`. It warns when a ratio forces an upscale. Face detection compiles a tiny Swift helper on first use (macOS only).
+
+---
+
+## Print & layout
+
+```bash
+# Bleed, crop marks and proofs (PDF)
+hypercanvas render my-card -o card.pdf --bleed 3mm --crop-marks
+hypercanvas render my-card -o proof.png --safe-guide 24 --grid     # dashed safe area + the project grid, proofs only
+
+# CMYK / PDF/X for the press (needs Ghostscript: brew install ghostscript)
+hypercanvas cmyk card.pdf --pdfx 1a --profile FOGRA39.icc -o card-print.pdf
+
+# Brand colors from brand.json -> CSS variables, a swatch sheet, and an off-palette check
+hypercanvas swatches sync            # writes swatches.css  (--color-navy ...)
+hypercanvas swatches sheet           # a ready-made swatch artboard (hex / RGB / CMYK / Pantone)
+hypercanvas swatches check           # hard-coded colors that are not in the palette
+
+# Text styles from styles.json (extends, $swatch colors) -> .ts-heading, .ts-body ...
+hypercanvas styles sync
+hypercanvas styles check             # text that does not use a style
+
+# Grids: add "grid": {"columns": 4, "gutter": 20, "margin": 20, "baseline": 20} to hypercanvas.json
+hypercanvas grid-check               # text off the baseline grid or column starts
+
+# QR codes and barcodes as clean vector SVG
+hypercanvas qr "https://example.org/book" --level H --fg "#254065" -o qr.svg
+hypercanvas barcode 5901234123457 --type ean13 -o code.svg
+
+# One output per data row: {{field}} placeholders in a template project (HTML-escaped; {{{raw}}}; {{field|fallback}})
+hypercanvas batch --template my-card --data people.csv -d out --name "{{id}}-{{name}}"
+
+# Multi-page PDF with page numbers and a master page
+hypercanvas document my-book -o book.pdf --numbers "Page {n} of {total}" --skip-numbers 1 --master master.html
+
+# Catalog of templates and components
+hypercanvas catalog
+hypercanvas add instagram-quote my-quotes          # a ready-made project (works with `batch`)
+hypercanvas add badge my-card --insert card        # copies the CSS and inserts the HTML into an artboard
+```
+
+Notes:
+- `--bleed` extends a solid artboard background into the bleed; images and gradients must overflow the artboard themselves (content is clipped at the bleed edge). Crop marks sit outside the bleed. Bleed and marks are PDF-only.
+- `cmyk` without `--profile` uses Ghostscript's generic CMYK profile and prints a reminder: for press-accurate color pass your printer's ICC. The conversion is checked at the operator level (CMYK fills, no RGB left), and PDF/X-1a/3/4 files carry an output intent.
+- `swatches` derives CMYK from the hex when `cmyk` is not set (marked with `*`); that conversion has no color profile, so set real values for print.
+- Not done yet: studio overlays for guides/grids and a studio swatch/style/inspector panel (those belong to the Phase 6 studio work).
 
 ---
 

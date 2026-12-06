@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>Quote card</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #1a1d24; }
+  .artboard { position: relative; width: 1080px; height: 1080px; padding: 120px; background: #254065; color: #fff; font-family: Helvetica, Arial, sans-serif; display: flex; flex-direction: column; justify-content: center; gap: 48px; }
+  .mark { font-size: 220px; line-height: 0.6; color: #0a7690; font-family: Georgia, serif; }
+  .quote { font-size: 64px; line-height: 1.25; font-weight: 700; }
+  .by { font-size: 36px; line-height: 1.3; color: #f4f7fb; }
+  .by span { display: block; font-size: 28px; color: #b8c7da; }
+</style>
+</head>
+<body>
+<div class="artboard" data-artboard="quote" data-width="1080" data-height="1080">
+  <div class="mark">“</div>
+  <p class="quote">{{quote}}</p>
+  <p class="by">{{author}}<span>{{role|Prathmesh Hospital}}</span></p>
+</div>
+</body>
+</html>

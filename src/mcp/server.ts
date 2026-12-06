@@ -11,6 +11,14 @@ import { cutoutImage } from "../core/cutout.js";
 import { detectFaces, focusOnFaces } from "../core/faces.js";
 import { FILTER_TYPES, generateFilter } from "../core/filters.js";
 import { upscaleImage } from "../core/upscale.js";
+import { BARCODE_TYPES, barcodeSvg, qrSvg, writeCode } from "../core/codes.js";
+import { runBatch } from "../core/batch.js";
+import { checkSwatches, loadBrand, resolveSwatches, swatchCss } from "../core/swatches.js";
+import { checkTextStyles, loadStyles, stylesCss } from "../core/textstyles.js";
+import { checkGrid, configuredGrid } from "../core/grid.js";
+import { addBlock, listBlocks } from "../core/registry.js";
+import { buildDocument } from "../core/document.js";
+import { convertToCmyk, inspectPdfColor } from "../core/cmyk.js";
 import { compressImages } from "../core/compress.js";
 import { measurePath, runPathOperation } from "../core/pathops.js";
 import { SHAPE_TYPES, generateShape } from "../core/shapes.js";
@@ -21,7 +29,7 @@ import { addGoogleFont } from "../core/fonts.js";
 import { listPresets } from "../core/presets.js";
 import { runPreflight } from "../core/preflight.js";
 import { checkProject, loadProjectConfig, resolveProjectDir } from "../core/project.js";
-import { renderProject } from "../core/renderer.js";
+import { parseLength, renderProject } from "../core/renderer.js";
 
 export async function startMcpServer(defaultProjectDir?: string): Promise<void> {
   const server = new McpServer({
@@ -111,9 +119,12 @@ export async function startMcpServer(defaultProjectDir?: string): Promise<void> 
       scale: z.number().positive().optional().describe("Device scale factor (e.g. 2 or 3 for print/retina); overrides the preset"),
       quality: z.number().int().min(1).max(100).optional().describe("JPEG/WebP quality"),
       transparent: z.boolean().optional().describe("Transparent background (PNG, WebP, PDF)"),
+      bleed: z.string().optional().describe("PDF only: print bleed, e.g. 3mm, 0.125in or 12px"),
+      cropMarks: z.boolean().optional().describe("PDF only: draw crop marks outside the bleed (needs bleed)"),
+      safeGuide: z.string().optional().describe("Draw a dashed safe-area guide this far inside the artboard (proofs only)"),
       svgMode: z.enum(["auto", "native", "foreignobject"]).optional().describe("SVG output mode: native extracts an inline <svg> (editable in vector editors); foreignobject wraps HTML (browser-only)"),
     },
-    async ({ projectDir, outPath, artboardId, all, format, preset, scale, quality, transparent, svgMode }) => {
+    async ({ projectDir, outPath, artboardId, all, format, preset, scale, quality, transparent, svgMode, bleed, cropMarks, safeGuide }) => {
       const dir = resolveProjectDir(projectDir ?? defaultProjectDir);
       const warnings: string[] = [];
       try {
@@ -128,6 +139,9 @@ export async function startMcpServer(defaultProjectDir?: string): Promise<void> 
           quality,
           transparent,
           svgMode,
+      bleed: bleed === undefined ? undefined : parseLength(bleed),
+      cropMarks,
+      safeGuide: safeGuide === undefined ? undefined : parseLength(safeGuide),
           onWarning: (m) => warnings.push(m),
         });
         return {
@@ -467,6 +481,138 @@ export async function startMcpServer(defaultProjectDir?: string): Promise<void> 
     "Upscale an image 2x/4x (or 1-8x) with a local AI model; falls back to Lanczos with model:false. Slow on CPU (about 1.4s per 112px tile).",
     { image: z.string(), output: z.string().optional(), scale: z.number().optional(), model: z.boolean().optional(), quality: z.number().int().optional() },
     ({ image, output, scale, model, quality }) => wrap(() => upscaleImage(image, { scale, model }, output, { quality }))()
+  );
+
+  server.tool(
+    "generate_qr",
+    "Generate a QR code as clean vector SVG. Returns the SVG (and writes it if output is given) plus scan-safety warnings",
+    {
+      text: z.string(), output: z.string().optional(), level: z.enum(["L", "M", "Q", "H"]).optional(),
+      margin: z.number().int().optional(), fg: z.string().optional(), bg: z.string().optional(), size: z.number().optional(),
+    },
+    ({ text, output, ...o }) => wrap(async () => {
+      const r = qrSvg(text, o);
+      return { ...r, output: output ? writeCode(r.svg, output) : undefined };
+    })()
+  );
+
+  server.tool(
+    "generate_barcode",
+    "Generate a barcode (code128, ean13, ean8, upca, upce, code39, itf14, interleaved2of5, pdf417, datamatrix) as SVG",
+    {
+      value: z.string(), type: z.enum(BARCODE_TYPES).optional(), output: z.string().optional(), text: z.boolean().optional(),
+      fg: z.string().optional(), bg: z.string().optional(), height: z.number().optional(), width: z.number().optional(),
+    },
+    ({ value, output, ...o }) => wrap(async () => {
+      const r = barcodeSvg(value, o);
+      return { ...r, output: output ? writeCode(r.svg, output) : undefined };
+    })()
+  );
+
+  server.tool(
+    "batch_render",
+    "Render one output per row of a CSV/JSON data file by filling {{field}} placeholders in a template project",
+    {
+      template: z.string(), data: z.string(), outDir: z.string(), name: z.string().optional(), artboardId: z.string().optional(),
+      format: z.enum(["png", "jpeg", "webp", "pdf", "svg"]).optional(), preset: z.string().optional(), scale: z.number().optional(),
+      quality: z.number().int().optional(), transparent: z.boolean().optional(), failFast: z.boolean().optional(),
+    },
+    (a) => wrap(() => runBatch(a))()
+  );
+
+  server.tool(
+    "list_swatches",
+    "List brand swatches from brand.json with hex, RGB, CMYK and Pantone",
+    { projectDir: z.string().optional() },
+    ({ projectDir }) => wrap(async () => resolveSwatches(loadBrand(resolveProjectDir(projectDir ?? defaultProjectDir)).brand))()
+  );
+
+  server.tool(
+    "check_swatches",
+    "Find hard-coded colors in a project that are not in the brand palette (suggests the nearest swatch)",
+    { projectDir: z.string().optional(), tolerance: z.number().optional().describe("Forgive colors within this RGB distance") },
+    ({ projectDir, tolerance }) => wrap(async () => checkSwatches(resolveProjectDir(projectDir ?? defaultProjectDir), tolerance ?? 0))()
+  );
+
+  server.tool(
+    "sync_swatches",
+    "Write swatches.css with CSS variables (--color-<name>) from brand.json; returns the CSS",
+    { projectDir: z.string().optional(), prefix: z.string().optional() },
+    ({ projectDir, prefix }) => wrap(async () => {
+      const d = resolveProjectDir(projectDir ?? defaultProjectDir);
+      const css = swatchCss(resolveSwatches(loadBrand(d).brand), prefix ?? "color");
+      const file = path.join(d, "swatches.css");
+      fs.writeFileSync(file, css);
+      return { file, css };
+    })()
+  );
+
+  server.tool(
+    "sync_text_styles",
+    "Write text-styles.css (.ts-<name> classes) from styles.json (supports extends and $swatch colors); returns the CSS",
+    { projectDir: z.string().optional() },
+    ({ projectDir }) => wrap(async () => {
+      const d = resolveProjectDir(projectDir ?? defaultProjectDir);
+      const css = stylesCss(loadStyles(d));
+      const file = path.join(d, "text-styles.css");
+      fs.writeFileSync(file, css);
+      return { file, css };
+    })()
+  );
+
+  server.tool(
+    "check_text_styles",
+    "Report text elements that do not use a named text style, plus style usage counts",
+    { projectDir: z.string().optional() },
+    ({ projectDir }) => wrap(() => checkTextStyles(resolveProjectDir(projectDir ?? defaultProjectDir)))()
+  );
+
+  server.tool(
+    "check_grid",
+    "Check text against the column and baseline grid (from hypercanvas.json \"grid\" or the given values); reports off-baseline and off-column text",
+    {
+      projectDir: z.string().optional(), columns: z.number().int().optional(), gutter: z.number().optional(), margin: z.number().optional(),
+      baseline: z.number().optional(), baselineOffset: z.number().optional(), tolerance: z.number().optional(),
+    },
+    ({ projectDir, tolerance, ...g }) => wrap(async () => {
+      const d = resolveProjectDir(projectDir ?? defaultProjectDir);
+      const grid = Object.values(g).some((v) => v !== undefined) ? g : configuredGrid(d);
+      if (!grid) throw new Error('No grid: add "grid" to hypercanvas.json or pass columns/baseline.');
+      return checkGrid(d, grid, tolerance ?? 1);
+    })()
+  );
+
+  server.tool(
+    "list_blocks", "List the built-in templates and components (catalog)", {},
+    () => wrap(async () => listBlocks().map(({ dir, ...b }) => b))()
+  );
+
+  server.tool(
+    "add_block",
+    "Add a template (creates a project in dir) or a component (copies its CSS; insertInto puts it into an artboard of the project)",
+    { block: z.string(), dir: z.string().optional(), insertInto: z.string().optional(), force: z.boolean().optional() },
+    ({ block, dir, insertInto, force }) => wrap(async () => addBlock(block, resolveProjectDir(dir ?? defaultProjectDir), { insertInto, force }))()
+  );
+
+  server.tool(
+    "build_document",
+    "Combine artboards into one multi-page PDF with optional page numbers (template with {n}/{total}) and a master HTML overlay ({{page}}/{{total}}/{{id}})",
+    {
+      projectDir: z.string().optional(), outPath: z.string(), pages: z.array(z.string()).optional(), numbers: z.string().optional(),
+      numberPosition: z.enum(["bottom-center", "bottom-left", "bottom-right", "top-center", "top-left", "top-right"]).optional(),
+      skipNumbers: z.number().int().optional(), master: z.string().optional(), title: z.string().optional(), author: z.string().optional(),
+    },
+    ({ projectDir, ...o }) => wrap(() => buildDocument({ projectDir: resolveProjectDir(projectDir ?? defaultProjectDir), ...o }))()
+  );
+
+  server.tool(
+    "convert_pdf_cmyk",
+    "Convert a PDF to CMYK for print using Ghostscript, optionally as PDF/X-1a/3/4 with an ICC output intent",
+    {
+      input: z.string(), output: z.string().optional(), pdfx: z.enum(["1a", "3", "4"]).optional(), profile: z.string().optional(),
+      title: z.string().optional(), condition: z.string().optional(),
+    },
+    (a) => wrap(async () => { const r = convertToCmyk(a); return { ...r, color: inspectPdfColor(r.output) }; })()
   );
 
   server.tool(

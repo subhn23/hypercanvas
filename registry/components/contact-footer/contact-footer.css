@@ -1,0 +1,1 @@
+.hc-contact { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; gap: 16px; padding: 18px 32px; background: var(--footer-bg, #254065); color: #fff; font: 16px/1.2 Helvetica, Arial, sans-serif; }

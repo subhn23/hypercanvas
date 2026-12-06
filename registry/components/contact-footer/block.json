@@ -1,0 +1,1 @@
+{ "name": "contact-footer", "kind": "component", "description": "Bottom strip with phone, website and address. Position it inside an artboard that is position:relative.", "files": ["contact-footer.html", "contact-footer.css"] }

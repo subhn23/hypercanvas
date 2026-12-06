@@ -1,0 +1,1 @@
+{ "name": "instagram-quote", "kind": "template", "description": "1080×1080 quote card with {{quote}}, {{author}} and optional {{role}} placeholders (made for `batch`)", "files": ["index.html", "hypercanvas.json"] }

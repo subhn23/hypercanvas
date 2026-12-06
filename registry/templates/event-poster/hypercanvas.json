@@ -1,0 +1,1 @@
+{ "name": "event-poster", "version": "1.0.0", "entry": "index.html", "defaultScale": 1, "presets": { "poster-print": { "description": "A4 PDF", "format": "pdf" } } }

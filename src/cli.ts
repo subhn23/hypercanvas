@@ -10,6 +10,14 @@ import { cutoutImage } from "./core/cutout.js";
 import { detectFaces, focusOnFaces } from "./core/faces.js";
 import { FILTER_TYPES, formatSnippet, generateFilter, type FilterType } from "./core/filters.js";
 import { upscaleImage } from "./core/upscale.js";
+import { BARCODE_TYPES, barcodeSvg, qrSvg, writeCode, type BarcodeType, type QrLevel } from "./core/codes.js";
+import { runBatch } from "./core/batch.js";
+import { BRAND_FILE, checkSwatches, loadBrand, resolveSwatches, swatchCss, swatchSheetHtml } from "./core/swatches.js";
+import { STYLES_FILE, checkTextStyles, loadStyles, stylesCss } from "./core/textstyles.js";
+import { checkGrid, configuredGrid, type GridConfig } from "./core/grid.js";
+import { addBlock, listBlocks } from "./core/registry.js";
+import { buildDocument, type NumberPosition } from "./core/document.js";
+import { convertToCmyk, inspectPdfColor, type PdfxLevel } from "./core/cmyk.js";
 import { compressImages } from "./core/compress.js";
 import { measurePath, pathToSvg, runPathOperation, type PathOperation } from "./core/pathops.js";
 import { SHAPE_TYPES, generateShape, type ShapeType } from "./core/shapes.js";
@@ -21,7 +29,7 @@ import { listPresets } from "./core/presets.js";
 import { runPreflight } from "./core/preflight.js";
 import { checkProject, loadProjectConfig, resolveProjectDir } from "./core/project.js";
 import { type OutputFormat } from "./core/presets.js";
-import { renderProject } from "./core/renderer.js";
+import { parseLength, renderProject } from "./core/renderer.js";
 import { startMcpServer } from "./mcp/server.js";
 import { startPreviewServer } from "./studio/server.js";
 
@@ -183,6 +191,11 @@ program
   .option("--at <artboard>", "Specific artboard ID")
   .option("--all", "Render every artboard into the --out directory as <project>-<id>.<ext>")
   .option("--format <format>", "png | jpeg | webp | pdf | svg (default: from file extension or preset)")
+  .option("--bleed <length>", "PDF: extend the page for print bleed (e.g. 3mm, 0.125in, 12px)")
+  .option("--crop-marks", "PDF: draw crop marks outside the bleed (needs --bleed)")
+  .option("--no-bleed-fill", "PDF: do not extend a solid artboard background into the bleed")
+  .option("--safe-guide <length>", "Draw a dashed safe-area guide this far inside the artboard (proofs only)")
+  .option("--grid", "Overlay the project's grid (hypercanvas.json \"grid\") for proofs")
   .option("--svg-mode <mode>", "SVG output: auto | native | foreignobject (default auto)")
   .option("--preset <name>", "Named preset (see `hypercanvas presets`)")
   .option("--scale <number>", "Device scale factor (overrides the preset)")
@@ -218,6 +231,11 @@ program
         all: Boolean(opts.all),
         format,
         svgMode: opts.svgMode,
+        bleed: opts.bleed === undefined ? undefined : parseLength(opts.bleed),
+        cropMarks: opts.cropMarks ? true : undefined,
+        bleedFill: opts.bleedFill,
+        grid: opts.grid ? (configuredGrid(resolveProjectDir(dir)) ?? fail('--grid needs a "grid" in hypercanvas.json')) : undefined,
+        safeGuide: opts.safeGuide === undefined ? undefined : parseLength(opts.safeGuide),
         preset: opts.preset,
         scale,
         quality,
@@ -822,6 +840,235 @@ program
     try {
       const r = await upscaleImage(image, { scale: Number(o.scale), model: o.model, onStatus: (m) => console.error(m) }, o.out, { quality: num(o.quality) });
       console.log(`${r.output}  ${r.sourceWidth}×${r.sourceHeight} -> ${r.width}×${r.height}  (${r.method})`);
+    } catch (err) { fail(err); }
+  });
+
+program
+  .command("qr <text>")
+  .description("Generate a QR code as clean vector SVG (one <path>); prints the SVG unless -o is given")
+  .option("--level <L|M|Q|H>", "Error correction (default M)")
+  .option("--margin <modules>", "Quiet zone in modules (default 4)")
+  .option("--fg <color>", "Foreground (default #000000)")
+  .option("--bg <color>", "Background or transparent (default #ffffff)")
+  .option("--size <px>", "Width/height in px")
+  .option("-o, --out <file.svg>")
+  .action((text, o) => {
+    try {
+      const r = qrSvg(text, { level: o.level as QrLevel, margin: num(o.margin), fg: o.fg, bg: o.bg, size: num(o.size) });
+      for (const w of r.warnings) console.error(`warning: ${w}`);
+      if (o.out) console.log(`${writeCode(r.svg, o.out)}  (${r.modules}×${r.modules} modules)`);
+      else console.log(r.svg);
+    } catch (err) { fail(err); }
+  });
+
+program
+  .command("barcode <value>")
+  .description(`Generate a barcode as SVG (${BARCODE_TYPES.join(", ")})`)
+  .option("--type <type>", "Barcode type (default code128)")
+  .option("--no-text", "Hide the human-readable text")
+  .option("--fg <color>")
+  .option("--bg <color>")
+  .option("--height <mm>", "Bar height (default 10)")
+  .option("--width <px>", "Output width in px")
+  .option("-o, --out <file.svg>")
+  .action((value, o) => {
+    try {
+      const r = barcodeSvg(value, { type: o.type as BarcodeType, text: o.text, fg: o.fg, bg: o.bg, height: num(o.height), width: num(o.width) });
+      if (o.out) console.log(writeCode(r.svg, o.out));
+      else console.log(r.svg);
+    } catch (err) { fail(err); }
+  });
+
+program
+  .command("batch")
+  .description("Render one output per data row: fills {{field}} placeholders in a template project from a CSV/JSON file")
+  .requiredOption("--data <file>", "CSV (header row) or JSON array of objects")
+  .requiredOption("--template <dir>", "Template project containing {{field}} placeholders")
+  .requiredOption("-d, --out-dir <dir>", "Output directory")
+  .option("--name <pattern>", 'File name pattern, e.g. "{{id}}-{{name}}" (default: row number)')
+  .option("--at <artboard>", "Only this artboard (default: every artboard)")
+  .option("--format <fmt>", "png | jpeg | webp | pdf | svg")
+  .option("--preset <name>")
+  .option("--scale <n>")
+  .option("-q, --quality <1-100>")
+  .option("--transparent")
+  .option("--fail-fast", "Stop at the first failing row")
+  .action(async (o) => {
+    try {
+      const r = await runBatch({
+        template: o.template, data: o.data, outDir: o.outDir, name: o.name, artboardId: o.at, format: o.format as OutputFormat | undefined,
+        preset: o.preset, scale: num(o.scale), quality: num(o.quality), transparent: o.transparent, failFast: o.failFast,
+        onProgress: (m) => console.error(m),
+      });
+      for (const f of r.files) console.log(f.file);
+      console.error(`\n${r.files.length} file(s) from ${r.rows} row(s), ${r.errors.length} failed`);
+      if (r.errors.length) process.exit(1);
+    } catch (err) { fail(err); }
+  });
+
+const swatchesCmd = program.command("swatches").description("Brand colors from brand.json: CSS variables, swatch sheet and off-palette checks");
+swatchesCmd
+  .command("list [dir]")
+  .description("List swatches with RGB / CMYK / Pantone")
+  .option("--json")
+  .action((dir, o) => {
+    try {
+      const sw = resolveSwatches(loadBrand(resolveProjectDir(dir)).brand);
+      if (o.json) return console.log(JSON.stringify(sw, null, 2));
+      for (const s of sw) console.log(`${s.name.padEnd(14)} ${s.hex}  RGB ${s.rgb.join(",").padEnd(11)} CMYK ${s.cmyk.join(",")}${s.cmykExplicit ? "" : "*"}${s.pantone ? `  ${s.pantone}` : ""}`);
+      if (sw.some((s) => !s.cmykExplicit)) console.log("\n* CMYK derived from the hex; set \"cmyk\" in brand.json for print-accurate values.");
+    } catch (err) { fail(err); }
+  });
+swatchesCmd
+  .command("sync [dir]")
+  .description(`Write swatches.css (CSS variables) from ${BRAND_FILE}`)
+  .option("--prefix <p>", "Variable prefix (default color -> --color-navy)", "color")
+  .option("-o, --out <file>", "Output file (default <dir>/swatches.css)")
+  .action((dir, o) => {
+    try {
+      const d = resolveProjectDir(dir);
+      const out = path.resolve(o.out ?? path.join(d, "swatches.css"));
+      fs.writeFileSync(out, swatchCss(resolveSwatches(loadBrand(d).brand), o.prefix));
+      console.log(out);
+    } catch (err) { fail(err); }
+  });
+swatchesCmd
+  .command("sheet [dir]")
+  .description("Write a swatch-sheet project (HTML with one artboard) you can render or preview")
+  .option("-o, --out <dir>", "Output project directory (default <dir>/swatch-sheet)")
+  .action((dir, o) => {
+    try {
+      const d = resolveProjectDir(dir);
+      const out = path.resolve(o.out ?? path.join(d, "swatch-sheet"));
+      fs.mkdirSync(out, { recursive: true });
+      const { brand } = loadBrand(d);
+      fs.writeFileSync(path.join(out, "index.html"), swatchSheetHtml(resolveSwatches(brand), brand.name ?? "Brand colors"));
+      fs.writeFileSync(path.join(out, "hypercanvas.json"), JSON.stringify({ name: "swatch-sheet", version: "1.0.0", entry: "index.html", defaultScale: 2 }, null, 2) + "\n");
+      console.log(out);
+    } catch (err) { fail(err); }
+  });
+swatchesCmd
+  .command("check [dir]")
+  .description("Warn about hard-coded colors that are not in the palette")
+  .option("--tolerance <n>", "Forgive colors within this RGB distance of a swatch", "0")
+  .option("--json")
+  .action((dir, o) => {
+    try {
+      const r = checkSwatches(resolveProjectDir(dir), Number(o.tolerance));
+      if (o.json) return console.log(JSON.stringify(r, null, 2));
+      for (const i of r.issues) console.log(`${i.level === "warning" ? "warning" : "info   "}: ${i.message}`);
+      console.log(`\n${r.used.length} color(s) used, ${r.offPalette.length} off-palette${r.unusedSwatches.length ? `; unused swatches: ${r.unusedSwatches.join(", ")}` : ""}`);
+      if (r.offPalette.length) process.exit(1);
+    } catch (err) { fail(err); }
+  });
+
+const stylesCmd = program.command("styles").description(`Named text styles from ${STYLES_FILE}: CSS classes and usage checks`);
+stylesCmd
+  .command("sync [dir]")
+  .description("Write text-styles.css (.ts-<name> classes) from styles.json")
+  .option("-o, --out <file>", "Output file (default <dir>/text-styles.css)")
+  .action((dir, o) => {
+    try {
+      const d = resolveProjectDir(dir);
+      const out = path.resolve(o.out ?? path.join(d, "text-styles.css"));
+      fs.writeFileSync(out, stylesCss(loadStyles(d)));
+      console.log(out);
+    } catch (err) { fail(err); }
+  });
+stylesCmd
+  .command("check [dir]")
+  .description("Report text that does not use a text style (real browser)")
+  .option("--json")
+  .action(async (dir, o) => {
+    try {
+      const r = await checkTextStyles(resolveProjectDir(dir));
+      if (o.json) return console.log(JSON.stringify(r, null, 2));
+      for (const u of r.unstyled) console.log(`warning: [${u.artboard}] ${u.selector}: "${u.text}" has no text style`);
+      console.log(`\n${Object.entries(r.usage).map(([k, v]) => `${k}: ${v}`).join(", ") || "no styled text"}; ${r.unstyled.length} unstyled`);
+      if (r.unstyled.length) process.exit(1);
+    } catch (err) { fail(err); }
+  });
+
+program
+  .command("grid-check [dir]")
+  .description("Check text against the grid: baseline alignment and column starts (grid from hypercanvas.json or flags)")
+  .option("--columns <n>").option("--gutter <px>").option("--margin <px>").option("--baseline <px>").option("--baseline-offset <px>")
+  .option("--tolerance <px>", "Allowed deviation in px", "1")
+  .option("--json")
+  .action(async (dir, o) => {
+    try {
+      const d = resolveProjectDir(dir);
+      const flags: GridConfig = { columns: num(o.columns), gutter: num(o.gutter), margin: num(o.margin), baseline: num(o.baseline), baselineOffset: num(o.baselineOffset) };
+      const grid = Object.values(flags).some((v) => v !== undefined) ? flags : configuredGrid(d);
+      if (!grid) throw new Error('No grid: add "grid" to hypercanvas.json or pass --columns / --baseline.');
+      const r = await checkGrid(d, grid, Number(o.tolerance));
+      if (o.json) return console.log(JSON.stringify(r, null, 2));
+      for (const i of r.issues) console.log(`warning: [${i.artboard}] ${i.selector} "${i.text}": ${i.detail}`);
+      console.log(`\n${r.checked} text element(s) checked, ${r.issues.length} off-grid`);
+      if (r.issues.length) process.exit(1);
+    } catch (err) { fail(err); }
+  });
+
+program
+  .command("catalog")
+  .description("List the built-in templates and components")
+  .option("--json")
+  .action((o) => {
+    const blocks = listBlocks().map(({ dir, ...b }) => b);
+    if (o.json) return console.log(JSON.stringify(blocks, null, 2));
+    for (const b of blocks) console.log(`${b.name.padEnd(18)} ${b.kind.padEnd(10)} ${b.description}`);
+  });
+
+program
+  .command("add <block> [dir]")
+  .description("Add a template (creates a project) or component (copies CSS; --insert puts it into an artboard)")
+  .option("--insert <artboard>", "Component: insert into this artboard and link its stylesheet")
+  .option("--force", "Overwrite existing files")
+  .action((block, dir, o) => {
+    try {
+      const r = addBlock(block, resolveProjectDir(dir), { insertInto: o.insert, force: o.force });
+      for (const f of r.written) console.log(`wrote ${f}`);
+      if (r.inserted) console.log(`inserted into artboard "${r.inserted.artboard}" of ${r.inserted.entry}`);
+      else if (r.snippet) console.log(`\nAdd to <head>:  <link rel="stylesheet" href="blocks/${block}.css" />\nAdd to an artboard:\n${r.snippet}`);
+    } catch (err) { fail(err); }
+  });
+
+program
+  .command("document [dir]")
+  .description("Combine artboards into one multi-page PDF with optional master page and page numbers")
+  .requiredOption("-o, --out <file.pdf>")
+  .option("--pages <ids>", "Comma-separated artboard ids in page order (default: all)")
+  .option("--numbers <template>", 'Page numbers, e.g. "Page {n} of {total}"')
+  .option("--number-position <pos>", "bottom-center (default) | bottom-left | bottom-right | top-center | top-left | top-right")
+  .option("--skip-numbers <n>", "Leading pages without a number (cover)")
+  .option("--master <file.html>", "HTML laid over every page; supports {{page}} {{total}} {{id}}")
+  .option("--title <text>").option("--author <text>")
+  .action(async (dir, o) => {
+    try {
+      const r = await buildDocument({
+        projectDir: resolveProjectDir(dir), outPath: o.out, pages: o.pages?.split(",").map((x: string) => x.trim()), numbers: o.numbers,
+        numberPosition: o.numberPosition as NumberPosition | undefined, skipNumbers: num(o.skipNumbers), master: o.master, title: o.title, author: o.author,
+        onWarning: (m) => console.error(`warning: ${m}`),
+      });
+      console.log(`${r.output}  (${r.pages} page${r.pages === 1 ? "" : "s"}: ${r.ids.join(", ")})`);
+    } catch (err) { fail(err); }
+  });
+
+program
+  .command("cmyk <pdf>")
+  .description("Convert a PDF to CMYK for print (needs Ghostscript); --pdfx stamps PDF/X with an output intent")
+  .option("--pdfx <1a|3|4>", "Make it PDF/X-1a:2001, PDF/X-3:2002 or PDF/X-4")
+  .option("--profile <file.icc>", "CMYK ICC profile (e.g. ISO Coated v2); default: Ghostscript's generic CMYK")
+  .option("--title <text>")
+  .option("--condition <text>", "Output condition text")
+  .option("-o, --out <file.pdf>")
+  .action((pdf, o) => {
+    try {
+      const r = convertToCmyk({ input: pdf, output: o.out, pdfx: o.pdfx as PdfxLevel | undefined, profile: o.profile, title: o.title, condition: o.condition });
+      console.log(`${r.output}  ${(r.bytes / 1024).toFixed(1)} KB${r.pdfx ? `  PDF/X-${r.pdfx}` : ""}`);
+      if (r.bundledProfile) console.error("note: used Ghostscript's generic CMYK profile. For press-accurate color pass --profile with your printer's ICC (e.g. FOGRA39).");
+      const c = inspectPdfColor(r.output);
+      if (c.deviceRgb) console.error("warning: the output still references RGB color spaces.");
     } catch (err) { fail(err); }
   });
 

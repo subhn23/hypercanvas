@@ -1,0 +1,1 @@
+{ "name": "event-poster", "kind": "template", "description": "A4 portrait event poster with {{title}}, {{date}}, {{venue}} and {{details}} placeholders", "files": ["index.html", "hypercanvas.json"] }

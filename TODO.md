@@ -64,15 +64,15 @@ Goal: `hypercanvas check` catches print/quality problems before render.
 - [x] **4.7 Face-aware crop** (Apple Vision, offline; `--focus faces`, `faces`) *(MCP)*
 
 ## Phase 5 — Layout & print (Affinity/InDesign-style) *(v2, v4)*
-- [ ] **5.1 Bleed, crop marks, safe-area overlays** in PDF + studio *(v4)*
-- [ ] **5.2 CMYK PDF/X export** (Ghostscript) *(v4)*
-- [ ] **5.3 Color swatches** — load `brand.json`, CMYK/Pantone map, swatch panel
-- [ ] **5.4 Text styles** — named paragraph/character classes + inspector
-- [ ] **5.5 Grids & baseline grid** overlay + off-grid check
-- [ ] **5.6 QR code / barcode component**
-- [ ] **5.7 Multi-page documents** (CSS paged media or Typst) with master pages + page numbers *(v4)*
-- [ ] **5.8 `batch --data <json> --template <dir>`** with one output per row *(v2)*
-- [ ] **5.9 Registry** — `catalog` / `add <block>` for templates and components *(v2)*
+- [x] **5.1 Bleed, crop marks, safe-area overlays** in PDF (`render --bleed --crop-marks --safe-guide`; studio overlay deferred to Phase 6)
+- [x] **5.2 CMYK PDF/X export** (`cmyk --pdfx 1a|3|4 --profile`, Ghostscript) *(MCP: `convert_pdf_cmyk`)*
+- [x] **5.3 Color swatches** — `brand.json`, CMYK/Pantone, `swatches list|sync|sheet|check` (studio panel deferred to Phase 6) *(MCP)*
+- [x] **5.4 Text styles** — `styles.json` → `.ts-*` classes, `styles sync|check` (inspector deferred to Phase 6) *(MCP)*
+- [x] **5.5 Grids & baseline grid** — `render --grid` overlay + `grid-check` *(MCP: `check_grid`)*
+- [x] **5.6 QR code / barcode** — `qr`, `barcode` (vector SVG; QR verified by decoding) *(MCP)*
+- [x] **5.7 Multi-page documents** — `document` (artboards → one PDF, master overlay, page numbers) *(MCP: `build_document`)*
+- [x] **5.8 `batch --data <csv|json> --template <dir>`** one output per row *(MCP: `batch_render`)*
+- [x] **5.9 Registry** — `catalog` / `add <block>` (2 templates, 3 components) *(MCP: `list_blocks`, `add_block`)*
 
 ## Phase 6 — Studio & workflow
 - [ ] **6.1 Visual diff** — `diff before.png after.png` with pixel-diff overlay *(MCP)*
