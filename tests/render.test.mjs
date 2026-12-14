@@ -270,3 +270,24 @@ test("compress rejects bad input", async () => {
   await assert.rejects(compressImages({ input: path.join(dir, "x.txt") }), /Unsupported file type/);
   await assert.rejects(compressImages({ input: dir, quality: 101 }), /Invalid quality/);
 });
+
+test("render: artboards past the GPU limit are tiled without repeating or shifting content", async () => {
+  const { default: sharp } = await import("sharp");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hc-tiles-"));
+  fs.writeFileSync(path.join(dir, "hypercanvas.json"), JSON.stringify({ name: "tiles", entry: "index.html" }));
+  // A different color every 1000px, so a repeated or misplaced tile is visible.
+  const bands = Array.from({ length: 17 }, (_, i) => `<div style="position:absolute;left:${i * 1000}px;top:0;width:1000px;height:200px;background:rgb(${i * 15},${255 - i * 15},${(i * 70) % 256})"></div>`).join("");
+  fs.writeFileSync(path.join(dir, "index.html"), `<body style="margin:0;padding:32px"><div class="artboard" data-artboard="wide" data-width="17000" data-height="200" style="position:relative;width:17000px;height:200px">${bands}</div></body>`);
+  const [file] = await renderProject({ projectDir: dir, outPath: path.join(dir, "wide.png") });
+  const { data, info } = await sharp(file).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  assert.deepEqual([info.width, info.height], [17000, 200]);
+  for (let i = 0; i < 17; i++) {
+    for (const x of [i * 1000, i * 1000 + 999]) {
+      for (const y of [0, 199]) {
+        const at = (y * info.width + x) * 3;
+        assert.deepEqual([...data.subarray(at, at + 3)], [i * 15, 255 - i * 15, (i * 70) % 256], `pixel ${x},${y}`);
+      }
+    }
+  }
+  fs.rmSync(dir, { recursive: true, force: true });
+});

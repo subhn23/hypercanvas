@@ -3,6 +3,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { type BrowserContext, type CDPSession, type Locator, type Page } from "playwright";
 import { launchBrowser, MAX_GPU_SIDE } from "./browser.js";
+import { screenshotInTiles } from "./tiles.js";
 import { type OutputFormat, resolvePreset } from "./presets.js";
 import { type GridConfig, gridOverlayCss, validateGrid } from "./grid.js";
 import { type SvgExportMode, exportSvg } from "./svg-export.js";
@@ -159,8 +160,10 @@ export async function renderProject(opts: RenderOptions): Promise<string[]> {
   const outDir = opts.all ? resolvedOut : path.dirname(resolvedOut);
   fs.mkdirSync(outDir, { recursive: true });
 
-  const fitsGpu = targets.every((ab) => Math.max(ab.width, ab.height) * scaleFor(ab) <= MAX_GPU_SIDE);
-  const browser = await launchBrowser({ gpu: fitsGpu && format !== "pdf" });
+  // PNG and JPEG past the GPU limit are tiled; WebP has no tiled path, so it stays on the CPU.
+  const oversized = (ab: ArtboardInfo) => Math.max(ab.width, ab.height) * scaleFor(ab) > MAX_GPU_SIDE;
+  const gpu = format !== "pdf" && (format !== "webp" || !targets.some(oversized));
+  const browser = await launchBrowser({ gpu });
   const outputs: string[] = [];
   const handles = new Map<number, PageHandle>();
 
@@ -231,12 +234,16 @@ export async function renderProject(opts: RenderOptions): Promise<string[]> {
         if (opts.safeGuide) await addSafeGuide(page, locator, opts.safeGuide);
         if (opts.grid) await addGridOverlay(page, locator, gridOverlayCss(ab.width, opts.grid));
         if (opts.overlay) await addOverlayHtml(locator, opts.overlay({ id: ab.id, index: targets.indexOf(ab) + 1, total: targets.length }));
-        await locator.screenshot({
-          path: filePath,
-          type: format,
-          ...(format === "jpeg" && quality !== undefined ? { quality } : {}),
-          ...(format === "png" && transparent ? { omitBackground: true } : {}),
-        });
+        if (oversized(ab)) {
+          await screenshotInTiles(page, locator, { path: filePath, type: format, width: ab.width, height: ab.height, scale, quality, transparent });
+        } else {
+          await locator.screenshot({
+            path: filePath,
+            type: format,
+            ...(format === "jpeg" && quality !== undefined ? { quality } : {}),
+            ...(format === "png" && transparent ? { omitBackground: true } : {}),
+          });
+        }
       }
       outputs.push(filePath);
     }
