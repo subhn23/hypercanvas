@@ -14,6 +14,8 @@ export interface RenderPreset {
   height?: number;
   scale?: number;
   quality?: number;
+  /** DPI written into PNG/JPEG output (default 72). Does not change pixel size. */
+  dpi?: number;
   transparent?: boolean;
 }
 
@@ -35,12 +37,14 @@ export const BUILTIN_PRESETS: Record<string, RenderPreset> = {
     format: "png",
     width: 2480,
     height: 3508,
+    dpi: 300,
   },
   "a3-print": {
     description: "A3 portrait at 300 DPI, 3508×4961 PNG",
     format: "png",
     width: 3508,
     height: 4961,
+    dpi: 300,
   },
   "web-hero": {
     description: "Web hero banner, 1920×1080 WebP (quality 85)",
@@ -77,6 +81,9 @@ function validatePreset(name: string, p: RenderPreset): void {
   for (const key of ["width", "height", "scale"] as const) {
     const v = p[key];
     if (v !== undefined && (!Number.isFinite(v) || v <= 0)) bad(key, "must be a positive number");
+  }
+  if (p.dpi !== undefined && (!Number.isInteger(p.dpi) || p.dpi < 1 || p.dpi > 65535)) {
+    bad("dpi", "must be an integer between 1 and 65535");
   }
   if (p.quality !== undefined && (!Number.isInteger(p.quality) || p.quality < 1 || p.quality > 100)) {
     bad("quality", "must be an integer between 1 and 100");

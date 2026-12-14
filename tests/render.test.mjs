@@ -291,3 +291,18 @@ test("render: artboards past the GPU limit are tiled without repeating or shifti
   }
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test("render: PNG and JPEG are tagged 72 DPI by default and with the preset's dpi otherwise", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "hc-dpi-"));
+  fs.writeFileSync(path.join(dir, "hypercanvas.json"), JSON.stringify({ name: "dpi", entry: "index.html", presets: { print: { dpi: 300 } } }));
+  fs.writeFileSync(path.join(dir, "index.html"), `<div class="artboard" data-artboard="a" data-width="100" data-height="100" style="width:100px;height:100px;background:#c00"></div>`);
+  for (const ext of ["png", "jpg"]) {
+    for (const [preset, dpi] of [[undefined, 72], ["print", 300]]) {
+      const [file] = await renderProject({ projectDir: dir, outPath: path.join(dir, `o${dpi}.${ext}`), preset });
+      const meta = await sharp(file).metadata();
+      assert.equal(meta.density, dpi, `${ext} ${preset}`);
+      await sharp(file).raw().toBuffer(); // still decodes
+    }
+  }
+  fs.rmSync(dir, { recursive: true, force: true });
+});

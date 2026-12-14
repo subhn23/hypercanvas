@@ -3,6 +3,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { type BrowserContext, type CDPSession, type Locator, type Page } from "playwright";
 import { launchBrowser, MAX_GPU_SIDE } from "./browser.js";
+import { DEFAULT_DPI, setDpi } from "./dpi.js";
 import { screenshotInTiles } from "./tiles.js";
 import { type OutputFormat, resolvePreset } from "./presets.js";
 import { type GridConfig, gridOverlayCss, validateGrid } from "./grid.js";
@@ -244,6 +245,7 @@ export async function renderProject(opts: RenderOptions): Promise<string[]> {
             ...(format === "png" && transparent ? { omitBackground: true } : {}),
           });
         }
+        setDpi(filePath, format, preset?.dpi ?? DEFAULT_DPI);
       }
       outputs.push(filePath);
     }
