@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { type BrowserContext, type CDPSession, chromium, type Locator, type Page } from "playwright";
+import { type BrowserContext, type CDPSession, type Locator, type Page } from "playwright";
+import { launchBrowser, MAX_GPU_SIDE } from "./browser.js";
 import { type OutputFormat, resolvePreset } from "./presets.js";
 import { type GridConfig, gridOverlayCss, validateGrid } from "./grid.js";
 import { type SvgExportMode, exportSvg } from "./svg-export.js";
@@ -158,7 +159,8 @@ export async function renderProject(opts: RenderOptions): Promise<string[]> {
   const outDir = opts.all ? resolvedOut : path.dirname(resolvedOut);
   fs.mkdirSync(outDir, { recursive: true });
 
-  const browser = await chromium.launch({ headless: true });
+  const fitsGpu = targets.every((ab) => Math.max(ab.width, ab.height) * scaleFor(ab) <= MAX_GPU_SIDE);
+  const browser = await launchBrowser({ gpu: fitsGpu && format !== "pdf" });
   const outputs: string[] = [];
   const handles = new Map<number, PageHandle>();
 
